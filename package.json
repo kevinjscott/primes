@@ -1,0 +1,17 @@
+{
+  "name": "primes-spiral-explorer",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun run server.js"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  }
+}

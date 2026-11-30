@@ -1,0 +1,1397 @@
+import * as THREE from "three";
+import {
+  FAMILY_META,
+  generatePrimeDataset,
+  getPrimeBadges,
+  twoSquareDecomposition,
+} from "./math/primes.js";
+import {
+  COLOR_MODES,
+  ELEVATION_MODES,
+  POLYNOMIAL_PRESETS,
+  SPIRAL_MODES,
+} from "./math/spirals.js";
+import { PrimeScene } from "./scene/PrimeScene.js";
+import { PrimeSonifier } from "./audio/sonifier.js";
+import {
+  renderBacktestChart,
+  renderChebyshevChart,
+  renderGapChart,
+  renderLastDigitMatrix,
+  renderPntChart,
+} from "./ui/charts.js";
+import {
+  predictNextPrime,
+  runOracleBacktest,
+  WHEEL_LEVELS,
+} from "./math/predictor.js";
+import { CONCEPTS_GUIDE, EXPEDITIONS } from "./ui/tours.js";
+
+// 1. Compute the first 100,000 primes + all mathematical properties
+const dataset = generatePrimeDataset();
+const sonifier = new PrimeSonifier();
+
+// App state
+const state = {
+  spiralMode: "polar",
+  elevationMode: "flat",
+  elevationScale: 1.0,
+  colorMode: "modulus",
+  modulus: 44,
+  familyId: "all",
+  polyId: "none",
+  polyA: 0,
+  polyB: 0,
+  polyC: 0,
+  visibleCount: dataset.count,
+  pointSize: 2.25,
+  glowMode: true,
+  guidesVisible: true,
+  autoRotate: false,
+  pinnedIndex: dataset.indexOfPrime(41),
+  activeTab: "inspector",
+  activeExpedition: -1,
+  isPlaying: false,
+  playSpeedIdx: 1, // 1x, 2x, 5x, 12x
+  predict: {
+    anchorPrime: dataset.maxPrime, // Default: predict p_100,001 right beyond our 100k dataset!
+    wheelMod: 210,
+    windowSize: 42,
+    useBiases: true,
+    overlayVisible: false,
+    revealed: false,
+    hoveredValue: null,
+    prediction: null,
+    backtest: null,
+  },
+  drift: {
+    active: false,
+    piApprox: "true",
+    horizonM: 1.3,
+    animRaf: 0,
+  },
+};
+
+const PLAY_SPEEDS = [1, 2, 5, 12];
+const MODULUS_PRESETS = [4, 6, 10, 12, 30, 44, 710];
+
+// DOM refs
+const $ = (id) => document.getElementById(id);
+const canvasContainer = $("canvas-container");
+const statusSub = $("status-sub");
+const computeBadge = $("compute-badge");
+const hoverPill = $("hover-pill");
+
+// 2. Initialize Three.js WebGL Prime Scene
+const scene = new PrimeScene(canvasContainer, dataset, {
+  onHover(idx) {
+    if (idx === -1) {
+      hoverPill.classList.remove("visible");
+      renderInspector(state.pinnedIndex);
+      return;
+    }
+    const p = dataset.primes[idx];
+    const gAfter = dataset.gapAfter[idx];
+    hoverPill.innerHTML = `<strong>p<sub>${(idx + 1).toLocaleString()}</sub> = ${p.toLocaleString()}</strong> · gap +${gAfter} · mod 6 = ${p % 6} · mod 4 = ${p & 3}`;
+    hoverPill.classList.add("visible");
+    renderInspector(idx);
+    sonifier.playPrime(p, gAfter, true);
+  },
+  onSelect(idx) {
+    state.pinnedIndex = idx;
+    renderInspector(idx);
+    sonifier.playPrime(dataset.primes[idx], dataset.gapAfter[idx], false);
+  },
+});
+
+// Helper: Ordinal suffix
+function ordinal(n) {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return n.toLocaleString() + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function getFamilyFlag(familyId) {
+  const m = FAMILY_META.find((f) => f.id === familyId);
+  return m ? m.flag : 0;
+}
+
+// 3. Build Controls UI
+function buildControls() {
+  computeBadge.textContent = `100k in ${dataset.elapsedMs.toFixed(0)}ms`;
+
+  // Spiral Geometry cards
+  const spiralGrid = $("spiral-grid");
+  SPIRAL_MODES.forEach((mode, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "spiral-card";
+    btn.dataset.mode = mode.id;
+    btn.innerHTML = `
+      <span class="spiral-card-name">${idx + 1}. ${mode.short}</span>
+      <span class="spiral-card-formula">${mode.formula}</span>
+    `;
+    btn.addEventListener("click", () => {
+      state.spiralMode = mode.id;
+      applyGeometry(true);
+      syncUI();
+    });
+    spiralGrid.appendChild(btn);
+  });
+
+  // Elevation select
+  const elevSelect = $("elevation-select");
+  ELEVATION_MODES.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.name;
+    elevSelect.appendChild(opt);
+  });
+  elevSelect.addEventListener("change", () => {
+    const wasFlat = state.elevationMode === "flat";
+    state.elevationMode = elevSelect.value;
+    applyGeometry(true);
+    if (wasFlat && state.elevationMode !== "flat") {
+      setDragMode("orbit");
+      scene.resetCamera(true);
+    } else if (!wasFlat && state.elevationMode === "flat") {
+      setDragMode("pan");
+      scene.resetCamera(false);
+    }
+    syncUI();
+  });
+
+  // Elevation scale slider
+  $("elevation-scale").addEventListener("input", (e) => {
+    state.elevationScale = parseFloat(e.target.value);
+    $("elevation-scale-val").textContent = `${state.elevationScale.toFixed(2)}×`;
+    applyGeometry(false);
+  });
+
+  // Color select
+  const colorSelect = $("color-select");
+  COLOR_MODES.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.name;
+    colorSelect.appendChild(opt);
+  });
+  colorSelect.addEventListener("change", () => {
+    state.colorMode = colorSelect.value;
+    applyVisuals();
+    syncUI();
+  });
+
+  // Modulus preset chips
+  const modPresets = $("modulus-presets");
+  MODULUS_PRESETS.forEach((m) => {
+    const chip = document.createElement("button");
+    chip.className = "chip";
+    chip.dataset.mod = String(m);
+    chip.textContent = `m=${m}`;
+    chip.addEventListener("click", () => {
+      setModulus(m);
+    });
+    modPresets.appendChild(chip);
+  });
+
+  const applyCustomMod = () => {
+    const v = parseInt($("modulus-custom").value, 10);
+    if (!Number.isNaN(v) && v >= 2 && v <= 2000) {
+      setModulus(v);
+    }
+  };
+  $("modulus-apply").addEventListener("click", applyCustomMod);
+  $("modulus-custom").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") applyCustomMod();
+  });
+
+  // Family highlight chips
+  const famChips = $("family-chips");
+  FAMILY_META.forEach((fam) => {
+    if (fam.id === "all") return;
+    const chip = document.createElement("button");
+    chip.className = "chip";
+    chip.dataset.family = fam.id;
+    const cnt = dataset.familyCounts[fam.id] || 0;
+    chip.innerHTML = `
+      <span class="chip-dot" style="background:${fam.color}"></span>
+      <span>${fam.label}</span>
+      <span class="chip-count">${cnt.toLocaleString()}</span>
+    `;
+    chip.addEventListener("click", () => {
+      state.familyId = state.familyId === fam.id ? "all" : fam.id;
+      applyVisuals();
+      syncUI();
+    });
+    famChips.appendChild(chip);
+  });
+
+  $("family-clear").addEventListener("click", () => {
+    state.familyId = "all";
+    applyVisuals();
+    syncUI();
+  });
+
+  // Quadratic polynomial presets
+  const polySelect = $("poly-select");
+  POLYNOMIAL_PRESETS.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = p.label;
+    polySelect.appendChild(opt);
+  });
+  polySelect.addEventListener("change", () => {
+    const preset = POLYNOMIAL_PRESETS.find((p) => p.id === polySelect.value);
+    if (!preset) return;
+    state.polyId = preset.id;
+    state.polyA = preset.a;
+    state.polyB = preset.b;
+    state.polyC = preset.c;
+    $("poly-a").value = preset.a;
+    $("poly-b").value = preset.b;
+    $("poly-c").value = preset.c;
+    applyVisuals();
+    syncUI();
+  });
+
+  const onCustomPoly = () => {
+    state.polyA = parseInt($("poly-a").value, 10) || 0;
+    state.polyB = parseInt($("poly-b").value, 10) || 0;
+    state.polyC = parseInt($("poly-c").value, 10) || 0;
+    const match = POLYNOMIAL_PRESETS.find(
+      (p) => p.a === state.polyA && p.b === state.polyB && p.c === state.polyC
+    );
+    state.polyId = match ? match.id : "custom";
+    if (!match) {
+      // Ensure custom option exists
+      if (!polySelect.querySelector('option[value="custom"]')) {
+        const opt = document.createElement("option");
+        opt.value = "custom";
+        opt.textContent = "Custom Quadratic";
+        polySelect.appendChild(opt);
+      }
+      polySelect.value = "custom";
+    } else {
+      polySelect.value = match.id;
+    }
+    applyVisuals();
+  };
+  ["poly-a", "poly-b", "poly-c"].forEach((id) => {
+    $(id).addEventListener("change", onCustomPoly);
+  });
+
+  // Visual tuning
+  $("point-size").addEventListener("input", (e) => {
+    state.pointSize = parseFloat(e.target.value);
+    $("point-size-val").textContent = state.pointSize.toFixed(2);
+    scene.setPointSize(state.pointSize);
+  });
+
+  $("btn-glow").addEventListener("click", () => {
+    state.glowMode = !state.glowMode;
+    scene.setGlowMode(state.glowMode);
+    syncUI();
+  });
+
+  $("btn-guides").addEventListener("click", () => {
+    state.guidesVisible = !state.guidesVisible;
+    scene.setGuidesVisible(state.guidesVisible);
+    syncUI();
+  });
+
+  $("btn-autorotate").addEventListener("click", () => {
+    state.autoRotate = !state.autoRotate;
+    scene.setAutoRotate(state.autoRotate);
+    syncUI();
+  });
+
+  // Notable milestones in Inspector
+  const recordPeak = dataset.recordGaps[dataset.recordGaps.length - 1];
+  const milestones = [
+    { label: "41 (Euler)", prime: 41 },
+    { label: "7,919 (#1k)", prime: 7919 },
+    { label: "65,537 (Fermat)", prime: 65537 },
+    { label: "131,071 (Mersenne)", prime: 131071 },
+    { label: `${recordPeak.prime.toLocaleString()} (Gap ${recordPeak.gap})`, prime: recordPeak.prime },
+    { label: "524,287 (Mersenne)", prime: 524287 },
+    { label: "1,299,709 (#100k)", prime: dataset.maxPrime },
+  ];
+  const mContainer = $("milestone-chips");
+  milestones.forEach((ms) => {
+    const chip = document.createElement("button");
+    chip.className = "chip";
+    chip.textContent = ms.label;
+    chip.addEventListener("click", () => jumpToPrimeValue(ms.prime));
+    mContainer.appendChild(chip);
+  });
+
+  // Concepts Guide tab
+  const cList = $("concepts-list");
+  CONCEPTS_GUIDE.forEach((c) => {
+    const card = document.createElement("div");
+    card.className = "concept-card";
+    card.innerHTML = `
+      <div class="concept-head">
+        <span class="concept-title">${c.title}</span>
+        <span class="concept-badge">${c.badge}</span>
+      </div>
+      <div class="concept-body">${c.body}</div>
+      <div>
+        <button class="btn btn-sm primary">Show in Spiral →</button>
+      </div>
+    `;
+    card.querySelector("button").addEventListener("click", () => {
+      launchExpedition(c.tourIndex);
+    });
+    cList.appendChild(card);
+  });
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchTab(btn.dataset.tab);
+    });
+  });
+
+  // Prime Oracle / Predict Controls
+  const wheelContainer = $("pred-wheel-chips");
+  WHEEL_LEVELS.forEach((w) => {
+    const chip = document.createElement("button");
+    chip.className = "chip";
+    chip.dataset.wheel = String(w.mod);
+    chip.textContent = w.short;
+    chip.title = `${w.label} — eliminates ${w.elimPct}% of integers`;
+    chip.addEventListener("click", () => {
+      state.predict.wheelMod = w.mod;
+      updatePrediction();
+    });
+    wheelContainer.appendChild(chip);
+  });
+
+  $("btn-predict-mode").addEventListener("click", () => {
+    if (state.predict.overlayVisible) {
+      clearPredictOverlay();
+      if (state.activeTab === "predict") switchTab("inspector");
+      return;
+    }
+    if (state.activeExpedition !== -1 && !EXPEDITIONS[state.activeExpedition]?.predictMode) {
+      closeExpedition();
+    }
+    openPredictLab(state.predict.anchorPrime, true);
+  });
+
+  $("insp-predict-btn").addEventListener("click", () => {
+    const p = dataset.primes[state.pinnedIndex];
+    openPredictLab(p, true);
+  });
+
+  $("pred-focus-btn").addEventListener("click", () => {
+    state.predict.overlayVisible = true;
+    updatePrediction();
+    scene.flyToForecast();
+  });
+
+  $("pred-use-100k").addEventListener("click", () => {
+    state.predict.anchorPrime = dataset.maxPrime;
+    state.predict.revealed = false;
+    state.predict.overlayVisible = true;
+    updatePrediction();
+    scene.flyToForecast();
+  });
+
+  $("pred-use-pinned").addEventListener("click", () => {
+    state.predict.anchorPrime = dataset.primes[state.pinnedIndex];
+    state.predict.revealed = false;
+    state.predict.overlayVisible = true;
+    updatePrediction();
+    scene.flyToForecast();
+  });
+
+  $("pred-random").addEventListener("click", () => {
+    const randIdx = 1200 + Math.floor(Math.random() * (dataset.count - 2500));
+    state.predict.anchorPrime = dataset.primes[randIdx];
+    state.predict.revealed = false;
+    state.predict.overlayVisible = true;
+    // Optionally hide primes after randIdx so you genuinely test the spiral without peeking!
+    setVisibleCount(randIdx + 1);
+    updatePrediction();
+    scene.flyToForecast();
+  });
+
+  $("pred-overlay-toggle").addEventListener("click", () => {
+    state.predict.overlayVisible = !state.predict.overlayVisible;
+    updatePrediction();
+  });
+
+  $("pred-biases-toggle").addEventListener("click", () => {
+    state.predict.useBiases = !state.predict.useBiases;
+    updatePrediction();
+  });
+
+  $("pred-reveal-btn").addEventListener("click", () => {
+    state.predict.revealed = !state.predict.revealed;
+    state.predict.overlayVisible = true;
+    if (state.predict.revealed && state.predict.prediction) {
+      const nextIdx = dataset.indexOfPrime(state.predict.prediction.actualNext);
+      if (nextIdx !== -1 && nextIdx >= state.visibleCount) {
+        setVisibleCount(nextIdx + 1);
+      }
+      sonifier.playPrime(state.predict.prediction.actualNext, state.predict.prediction.actualGap, false);
+    }
+    updatePrediction();
+  });
+
+  $("pred-step-btn").addEventListener("click", () => {
+    if (!state.predict.prediction) updatePrediction();
+    const nextP = state.predict.prediction.actualNext;
+    state.predict.anchorPrime = nextP;
+    state.predict.revealed = false;
+    state.predict.overlayVisible = true;
+    const nextIdx = dataset.indexOfPrime(nextP);
+    if (nextIdx !== -1 && nextIdx >= state.visibleCount) {
+      setVisibleCount(nextIdx + 1);
+    }
+    updatePrediction();
+    scene.flyToForecast();
+  });
+
+  // Topbar actions
+  $("btn-toggle-left").addEventListener("click", () => {
+    const el = $("sidebar-left");
+    el.classList.toggle("collapsed");
+    $("btn-toggle-left").classList.toggle("active", !el.classList.contains("collapsed"));
+  });
+
+  $("btn-toggle-right").addEventListener("click", () => {
+    const el = $("sidebar-right");
+    el.classList.toggle("collapsed");
+    $("btn-toggle-right").classList.toggle("active", !el.classList.contains("collapsed"));
+  });
+
+  $("btn-drag-mode").addEventListener("click", () => {
+    setDragMode(scene.interactionMode === "pan" ? "orbit" : "pan");
+  });
+
+  $("btn-cam-3d").addEventListener("click", () => {
+    if (state.elevationMode === "flat") {
+      state.elevationMode = "gap";
+      applyGeometry(true);
+      setDragMode("orbit");
+      syncUI();
+      scene.resetCamera(true);
+    } else {
+      setDragMode("orbit");
+      scene.resetCamera(true);
+    }
+  });
+
+  $("btn-reset-cam").addEventListener("click", () => {
+    scene.resetCamera(state.elevationMode !== "flat");
+  });
+
+  $("btn-audio").addEventListener("click", () => {
+    const next = !sonifier.enabled;
+    sonifier.setEnabled(next);
+    $("btn-audio").textContent = next ? "Audio On" : "Audio Off";
+    $("btn-audio").classList.toggle("active", next);
+    if (next) sonifier.playPrime(dataset.primes[state.pinnedIndex], 6, false);
+  });
+
+  $("btn-screenshot").addEventListener("click", () => {
+    const dataUrl = scene.captureScreenshot();
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `prime-spiral-${state.spiralMode}-${state.visibleCount}.png`;
+    a.click();
+  });
+
+  const toggleHud = () => document.body.classList.toggle("hud-hidden");
+  $("btn-hide-hud").addEventListener("click", toggleHud);
+  $("hud-restore-btn").addEventListener("click", toggleHud);
+
+  // Search / Jump
+  const runSearch = () => {
+    const raw = $("prime-search").value.trim().replace(/,/g, "");
+    if (!raw) return;
+    if (raw.startsWith("#")) {
+      const idx = parseInt(raw.slice(1), 10) - 1;
+      if (!Number.isNaN(idx) && idx >= 0 && idx < dataset.count) {
+        jumpToPrimeIndex(idx);
+      }
+    } else {
+      const val = parseInt(raw, 10);
+      if (!Number.isNaN(val)) {
+        const idx = dataset.nearestPrimeIndex(val);
+        jumpToPrimeIndex(idx);
+      }
+    }
+  };
+  $("prime-search-go").addEventListener("click", runSearch);
+  $("prime-search").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") runSearch();
+  });
+
+  $("insp-fly-btn").addEventListener("click", () => {
+    if (state.pinnedIndex >= 0) {
+      if (state.pinnedIndex >= state.visibleCount) {
+        setVisibleCount(Math.min(dataset.count, state.pinnedIndex + 500));
+      }
+      scene.flyToPrime(state.pinnedIndex, 22);
+    }
+  });
+
+  // Expeditions
+  $("btn-expeditions").addEventListener("click", () => {
+    if (state.activeExpedition === -1) {
+      launchExpedition(0);
+    } else {
+      closeExpedition();
+    }
+  });
+  $("exp-prev").addEventListener("click", () => {
+    const prev = (state.activeExpedition - 1 + EXPEDITIONS.length) % EXPEDITIONS.length;
+    launchExpedition(prev);
+  });
+  $("exp-next").addEventListener("click", () => {
+    const next = (state.activeExpedition + 1) % EXPEDITIONS.length;
+    launchExpedition(next);
+  });
+  $("exp-close").addEventListener("click", closeExpedition);
+
+  // Expedition 10: Irrational π Drift interactive controls
+  document.querySelectorAll("#exp-drift-controls [data-pi]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stopDriftAnimation();
+      state.drift.piApprox = btn.dataset.pi;
+      if (state.drift.piApprox === "22/7") {
+        state.modulus = 44;
+      } else {
+        state.modulus = 710;
+      }
+      applyGeometry(true);
+      applyVisuals();
+      updateDriftOverlay();
+      syncUI();
+    });
+  });
+
+  $("drift-horizon-slider").addEventListener("input", (e) => {
+    stopDriftAnimation();
+    state.drift.horizonM = parseFloat(e.target.value);
+    if (state.drift.piApprox !== "true") {
+      state.drift.piApprox = "true";
+      state.modulus = 710;
+      applyGeometry(true);
+      applyVisuals();
+    }
+    updateDriftOverlay();
+  });
+
+  $("drift-cam-rim").addEventListener("click", () => {
+    scene.flyTo(new THREE.Vector3(-4, 56, 132), new THREE.Vector3(-4, 56, 0), 850);
+  });
+
+  $("drift-cam-full").addEventListener("click", () => {
+    scene.flyTo(new THREE.Vector3(0, 0, 272), new THREE.Vector3(0, -8, 0), 850);
+  });
+
+  $("drift-animate-btn").addEventListener("click", () => {
+    if (state.drift.animRaf) {
+      stopDriftAnimation();
+      return;
+    }
+    if (state.drift.piApprox !== "true") {
+      state.drift.piApprox = "true";
+      state.modulus = 710;
+      applyGeometry(true);
+      applyVisuals();
+    }
+    if (state.drift.horizonM >= 29.5) {
+      state.drift.horizonM = 1.3;
+    }
+    // Zoom smoothly to Full Disk so the pinwheel curl is visible in full 360°
+    scene.flyTo(new THREE.Vector3(0, 0, 272), new THREE.Vector3(0, -8, 0), 900);
+    $("drift-animate-btn").textContent = "❚❚ Stop Curl";
+    let lastT = performance.now();
+    const step = (now) => {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      state.drift.horizonM = Math.min(30, state.drift.horizonM + dt * 5.2);
+      updateDriftOverlay();
+      if (state.drift.horizonM >= 30) {
+        stopDriftAnimation();
+        return;
+      }
+      state.drift.animRaf = requestAnimationFrame(step);
+    };
+    state.drift.animRaf = requestAnimationFrame(step);
+  });
+
+  // Growth Playback Bar
+  $("range-slider").addEventListener("input", (e) => {
+    setVisibleCount(parseInt(e.target.value, 10));
+  });
+  $("btn-range-full").addEventListener("click", () => {
+    stopPlayback();
+    setVisibleCount(dataset.count);
+  });
+  $("btn-play").addEventListener("click", togglePlayback);
+  $("btn-speed").addEventListener("click", () => {
+    state.playSpeedIdx = (state.playSpeedIdx + 1) % PLAY_SPEEDS.length;
+    $("btn-speed").textContent = `${PLAY_SPEEDS[state.playSpeedIdx]}×`;
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+    if (e.key >= "1" && e.key <= "6") {
+      const idx = parseInt(e.key, 10) - 1;
+      if (SPIRAL_MODES[idx]) {
+        state.spiralMode = SPIRAL_MODES[idx].id;
+        applyGeometry(true);
+        syncUI();
+      }
+    } else if (e.code === "Space") {
+      e.preventDefault();
+      togglePlayback();
+    } else if (e.key === "p" || e.key === "P") {
+      setDragMode(scene.interactionMode === "pan" ? "orbit" : "pan");
+    } else if (e.key === "w" || e.key === "W") {
+      scene.panByScreenDelta(0, -65);
+    } else if (e.key === "s" || e.key === "S") {
+      scene.panByScreenDelta(0, 65);
+    } else if (e.key === "a" || e.key === "A") {
+      scene.panByScreenDelta(-65, 0);
+    } else if (e.key === "d" || e.key === "D") {
+      scene.panByScreenDelta(65, 0);
+    } else if (e.key === "r" || e.key === "R") {
+      scene.resetCamera(state.elevationMode !== "flat");
+    } else if (e.key === "h" || e.key === "H") {
+      toggleHud();
+    } else if (e.key === "Escape") {
+      if (state.predict.overlayVisible) {
+        clearPredictOverlay();
+      } else if (state.activeExpedition !== -1) {
+        closeExpedition();
+      }
+    } else if (e.key === "ArrowRight" && state.activeExpedition !== -1) {
+      launchExpedition((state.activeExpedition + 1) % EXPEDITIONS.length);
+    } else if (e.key === "ArrowLeft" && state.activeExpedition !== -1) {
+      launchExpedition((state.activeExpedition - 1 + EXPEDITIONS.length) % EXPEDITIONS.length);
+    }
+  });
+}
+
+function setDragMode(mode) {
+  scene.setInteractionMode(mode);
+  const btn = $("btn-drag-mode");
+  if (btn) {
+    btn.textContent = mode === "pan" ? "Drag: Pan" : "Drag: Orbit";
+    btn.classList.toggle("active", mode === "pan");
+  }
+}
+
+function setModulus(m) {
+  state.modulus = Math.max(2, Math.min(2000, m | 0));
+  $("modulus-custom").value = state.modulus;
+  if (state.elevationMode === "mod") {
+    applyGeometry(true);
+  }
+  applyVisuals();
+  syncUI();
+}
+
+function applyGeometry(animate = true) {
+  scene.setGeometryLayout(
+    {
+      spiralMode: state.spiralMode,
+      elevationMode: state.elevationMode,
+      elevationScale: state.elevationScale,
+      modulus: state.modulus,
+      piApprox: state.drift.active ? state.drift.piApprox : "true",
+    },
+    animate
+  );
+}
+
+function applyVisuals() {
+  const hasPoly = state.polyA !== 0 || state.polyB !== 0 || state.polyC !== 0;
+  let polyRes = null;
+  if (hasPoly) {
+    polyRes = dataset.evaluatePolynomial(
+      state.polyA,
+      state.polyB,
+      state.polyC,
+      dataset.count
+    );
+  }
+
+  const res = scene.setVisualStyle({
+    colorMode: state.colorMode,
+    modulus: state.modulus,
+    familyFlag: getFamilyFlag(state.familyId),
+    polyPoints: polyRes ? polyRes.points : [],
+  });
+
+  $("modulus-phi-val").textContent = `φ(${state.modulus}) = ${res.coprimeCount}`;
+
+  const polyStatsEl = $("poly-stats");
+  if (polyRes && polyRes.totalTested > 0) {
+    polyStatsEl.style.display = "block";
+    const pct = (polyRes.hitRate * 100).toFixed(1);
+    polyStatsEl.innerHTML =
+      `Matches: <strong>${polyRes.primeCount.toLocaleString()}</strong> / ${polyRes.totalTested.toLocaleString()} (${pct}% prime)<br>` +
+      `Longest consecutive prime streak: <strong>${polyRes.longestStreak}</strong>`;
+  } else {
+    polyStatsEl.style.display = "none";
+  }
+
+  renderColorLegend();
+}
+
+function renderColorLegend() {
+  const el = $("color-legend");
+  if (state.colorMode === "gaussian") {
+    el.innerHTML = `
+      <span class="legend-item"><span class="chip-dot" style="background:#fbbf24"></span>1 mod 4 (a²+b²)</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#22d3ee"></span>3 mod 4 (Inert)</span>
+    `;
+  } else if (state.colorMode === "gap") {
+    el.innerHTML = `
+      <span class="legend-item"><span class="chip-dot" style="background:#386bf5"></span>Gap 2</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#14c7e0"></span>Gap 6</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#facc15"></span>Gap 30</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#ff2e7a"></span>Gap 114</span>
+    `;
+  } else if (state.colorMode === "lastDigit") {
+    el.innerHTML = `
+      <span class="legend-item"><span class="chip-dot" style="background:#29dbfa"></span>…1</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#fcbd2e"></span>…3</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#fa5794"></span>…7</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#a675ff"></span>…9</span>
+    `;
+  } else if (state.colorMode === "modulus" && state.modulus === 6) {
+    el.innerHTML = `
+      <span class="legend-item"><span class="chip-dot" style="background:#2ed9fa"></span>6k + 1</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#fa5c8f"></span>6k − 1</span>
+    `;
+  } else if (state.colorMode === "modulus" && state.modulus === 4) {
+    el.innerHTML = `
+      <span class="legend-item"><span class="chip-dot" style="background:#fcbf2e"></span>4k + 1</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#24d6f5"></span>4k + 3</span>
+    `;
+  } else if (state.colorMode === "family") {
+    el.innerHTML = `
+      <span class="legend-item"><span class="chip-dot" style="background:#ffeb38"></span>Mersenne</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#33f599"></span>Fermat</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#ff3d3d"></span>Max Gap</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#ff4d85"></span>Quad</span>
+      <span class="legend-item"><span class="chip-dot" style="background:#1febfa"></span>Euler</span>
+    `;
+  } else {
+    el.innerHTML = "";
+  }
+}
+
+function syncUI() {
+  // Spiral cards
+  document.querySelectorAll(".spiral-card").forEach((el) => {
+    el.classList.toggle("active", el.dataset.mode === state.spiralMode);
+  });
+  const sm = SPIRAL_MODES.find((m) => m.id === state.spiralMode);
+  $("spiral-desc").textContent = sm ? sm.description : "";
+
+  // Elevation
+  $("elevation-select").value = state.elevationMode;
+  const em = ELEVATION_MODES.find((m) => m.id === state.elevationMode);
+  $("elevation-desc").textContent = em ? em.desc : "";
+  $("elevation-scale-wrap").style.display = state.elevationMode === "flat" ? "none" : "flex";
+  $("elevation-scale").value = state.elevationScale;
+  $("elevation-scale-val").textContent = `${state.elevationScale.toFixed(2)}×`;
+
+  // Color & Modulus
+  $("color-select").value = state.colorMode;
+  const showMod = state.colorMode === "modulus" || state.elevationMode === "mod";
+  $("modulus-controls").style.display = showMod ? "flex" : "none";
+  $("modulus-custom").value = state.modulus;
+  document.querySelectorAll("#modulus-presets .chip").forEach((el) => {
+    el.classList.toggle("active", Number(el.dataset.mod) === state.modulus);
+  });
+
+  // Family chips
+  document.querySelectorAll("#family-chips .chip").forEach((el) => {
+    el.classList.toggle("active", el.dataset.family === state.familyId);
+  });
+  const fm = FAMILY_META.find((f) => f.id === state.familyId);
+  $("family-desc").textContent = fm ? fm.desc : "";
+
+  // Poly select
+  if (state.polyId !== "custom") {
+    $("poly-select").value = state.polyId;
+  }
+  $("poly-a").value = state.polyA;
+  $("poly-b").value = state.polyB;
+  $("poly-c").value = state.polyC;
+
+  // Optics
+  $("point-size").value = state.pointSize;
+  $("point-size-val").textContent = state.pointSize.toFixed(2);
+  $("btn-glow").classList.toggle("active", state.glowMode);
+  $("btn-guides").classList.toggle("active", state.guidesVisible);
+  $("btn-autorotate").classList.toggle("active", state.autoRotate);
+
+  // Range labels
+  updateRangeLabels();
+}
+
+function updateRangeLabels() {
+  const n = state.visibleCount;
+  const maxP = dataset.primes[n - 1];
+  $("range-slider").value = n;
+  $("range-count-label").textContent = `${n.toLocaleString()} primes`;
+  $("range-maxp-label").textContent = `max p = ${maxP.toLocaleString()}`;
+  statusSub.textContent = `${n.toLocaleString()} / 100,000 primes · p ≤ ${maxP.toLocaleString()}`;
+}
+
+let analyticsTimer = 0;
+function setVisibleCount(n) {
+  state.visibleCount = Math.max(100, Math.min(dataset.count, Math.round(n)));
+  scene.setVisibleCount(state.visibleCount);
+  updateRangeLabels();
+  if (state.activeTab === "analytics") {
+    const now = performance.now();
+    if (now - analyticsTimer > 120) {
+      analyticsTimer = now;
+      renderAnalytics();
+    }
+  }
+}
+
+// 4. Prime Inspector Rendering
+function renderInspector(idx) {
+  if (idx < 0 || idx >= dataset.count) return;
+  const p = dataset.primes[idx];
+  const gBefore = dataset.gapBefore[idx];
+  const gAfter = dataset.gapAfter[idx];
+  const li = dataset.liValues[idx];
+  const xOverLn = p > 2 ? p / Math.log(p) : 1;
+  const twoSq = twoSquareDecomposition(p);
+  const badges = getPrimeBadges(dataset, idx);
+
+  $("insp-prime").textContent = p.toLocaleString();
+  $("insp-ordinal").textContent = `${ordinal(idx + 1)} prime · π(${p.toLocaleString()}) = ${(idx + 1).toLocaleString()}`;
+
+  const bEl = $("insp-badges");
+  if (badges.length === 0) {
+    bEl.innerHTML = `<span class="badge" style="color:#94a3b8;border-color:rgba(148,163,184,0.35);">Standard Prime</span>`;
+  } else {
+    bEl.innerHTML = badges
+      .map(
+        (b) =>
+          `<span class="badge" style="color:${b.color};border-color:${b.color}66;">${b.label}</span>`
+      )
+      .join("");
+  }
+
+  // Neighbor ribbon
+  const prevP = idx > 0 ? dataset.primes[idx - 1] : null;
+  const nextP = idx < dataset.count - 1 ? dataset.primes[idx + 1] : null;
+  const nEl = $("insp-neighbors");
+  nEl.innerHTML = `
+    <span class="neighbor-node" id="nav-prev">${prevP ? prevP.toLocaleString() : "—"}</span>
+    <span class="neighbor-gap">${prevP ? `+${gBefore}` : ""}</span>
+    <span class="neighbor-node current">${p.toLocaleString()}</span>
+    <span class="neighbor-gap">+${gAfter}</span>
+    <span class="neighbor-node" id="nav-next">${nextP ? nextP.toLocaleString() : (p + gAfter).toLocaleString()}</span>
+  `;
+  if (prevP) {
+    $("nav-prev").addEventListener("click", () => jumpToPrimeIndex(idx - 1));
+  }
+  if (nextP) {
+    $("nav-next").addEventListener("click", () => jumpToPrimeIndex(idx + 1));
+  }
+
+  // Rich mathematical properties grid
+  const mod4Text = p === 2 ? "2 (even)" : `${p & 3} mod 4`;
+  const mod6Text = p <= 3 ? `${p}` : p % 6 === 1 ? "6k + 1" : "6k − 1";
+  const twoSqText = twoSq
+    ? `${twoSq[0]}² + ${twoSq[1]}²`
+    : "Inert in ℤ[i]";
+  const liDelta = li - (idx + 1);
+
+  $("insp-kv").innerHTML = `
+    <div class="kv-card">
+      <div class="kv-label">Fermat Two-Squares</div>
+      <div class="kv-val ${twoSq ? "gold" : "cyan"}">${twoSqText}</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Residues (mod 4 / 6)</div>
+      <div class="kv-val">${mod4Text} · ${mod6Text}</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Gap Before / After</div>
+      <div class="kv-val">${gBefore} / ${gAfter}</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Local Avg Gap ln(p)</div>
+      <div class="kv-val">${Math.log(p).toFixed(2)}</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Li(p) Estimate</div>
+      <div class="kv-val">${li.toFixed(1)} (${liDelta >= 0 ? "+" : ""}${liDelta.toFixed(1)})</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">p / ln(p) Estimate</div>
+      <div class="kv-val">${xOverLn.toFixed(1)}</div>
+    </div>
+  `;
+}
+
+function jumpToPrimeIndex(idx) {
+  if (idx < 0 || idx >= dataset.count) return;
+  if (idx >= state.visibleCount) {
+    setVisibleCount(Math.min(dataset.count, idx + 500));
+  }
+  state.pinnedIndex = idx;
+  scene.setSelectedIndex(idx);
+  scene.flyToPrime(idx, 20);
+  renderInspector(idx);
+  sonifier.playPrime(dataset.primes[idx], dataset.gapAfter[idx], false);
+}
+
+function jumpToPrimeValue(val) {
+  const idx = dataset.nearestPrimeIndex(val);
+  jumpToPrimeIndex(idx);
+}
+
+// 5. Analytics Tab Rendering
+function renderAnalytics() {
+  const n = state.visibleCount;
+  const maxP = dataset.primes[n - 1];
+  const avgGap = (maxP - 2) / Math.max(1, n - 1);
+  const density = (n / maxP) * 100;
+  const cheb = dataset.chebyshevDiff[n - 1];
+
+  // Max gap within visible range
+  let localMaxGap = 0;
+  let localMaxGapPrime = 2;
+  for (let i = 0; i < n; i++) {
+    if (dataset.gapAfter[i] > localMaxGap) {
+      localMaxGap = dataset.gapAfter[i];
+      localMaxGapPrime = dataset.primes[i];
+    }
+  }
+
+  $("analytics-kpis").innerHTML = `
+    <div class="kv-card">
+      <div class="kv-label">Prime Density</div>
+      <div class="kv-val cyan">${density.toFixed(2)}%</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Mean Prime Gap</div>
+      <div class="kv-val">${avgGap.toFixed(2)} (ln p ≈ ${Math.log(maxP).toFixed(1)})</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Max Prime Desert</div>
+      <div class="kv-val gold">${localMaxGap} after ${localMaxGapPrime.toLocaleString()}</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Chebyshev 3−1 Lead</div>
+      <div class="kv-val ${cheb >= 0 ? "cyan" : "gold"}">${cheb >= 0 ? "+" : ""}${cheb}</div>
+    </div>
+  `;
+
+  renderGapChart($("chart-gaps"), dataset, n);
+  renderChebyshevChart($("chart-chebyshev"), dataset, n);
+  renderPntChart($("chart-pnt"), dataset, n);
+  renderLastDigitMatrix($("chart-lastdigit"), dataset, n);
+}
+
+// 6. Curated Mathematical Expeditions
+function launchExpedition(index) {
+  stopPlayback();
+  state.activeExpedition = index;
+  const exp = EXPEDITIONS[index];
+  const c = exp.config;
+
+  state.spiralMode = c.spiralMode;
+  state.elevationMode = c.elevationMode;
+  state.elevationScale = c.elevationScale;
+  state.colorMode = c.colorMode;
+  state.modulus = c.modulus;
+  state.familyId = c.familyId;
+  state.polyId = c.polyId;
+
+  const preset = POLYNOMIAL_PRESETS.find((p) => p.id === c.polyId) || POLYNOMIAL_PRESETS[0];
+  state.polyA = preset.a;
+  state.polyB = preset.b;
+  state.polyC = preset.c;
+
+  state.pointSize = c.pointSize;
+  state.glowMode = c.glowMode;
+  state.autoRotate = c.autoRotate;
+
+  scene.setPointSize(state.pointSize);
+  scene.setGlowMode(state.glowMode);
+  scene.setAutoRotate(state.autoRotate);
+  setDragMode(state.elevationMode === "flat" ? "pan" : "orbit");
+
+  applyGeometry(true);
+  applyVisuals();
+  setVisibleCount(c.visibleCount);
+
+  scene.flyTo(
+    new THREE.Vector3(...c.cameraPos),
+    new THREE.Vector3(...c.cameraTarget),
+    1050
+  );
+
+  $("exp-title").textContent = exp.title;
+  $("exp-tag").textContent = exp.tag;
+  $("exp-body").textContent = exp.summary;
+  $("exp-counter").textContent = `${index + 1} / ${EXPEDITIONS.length}`;
+  $("expedition-card").classList.add("visible");
+  $("btn-expeditions").classList.add("active");
+
+  if (exp.predictMode) {
+    openPredictLab(dataset.maxPrime, true);
+  } else if (state.predict.overlayVisible) {
+    clearPredictOverlay();
+  }
+
+  if (exp.driftMode) {
+    state.drift.active = true;
+    state.drift.piApprox = "true";
+    state.drift.horizonM = 1.3;
+    $("exp-drift-controls").style.display = "flex";
+    updateDriftOverlay();
+  } else if (state.drift.active) {
+    clearDriftMode(false);
+  }
+
+  syncUI();
+}
+
+function stopDriftAnimation() {
+  if (state.drift.animRaf) {
+    cancelAnimationFrame(state.drift.animRaf);
+    state.drift.animRaf = 0;
+  }
+  const btn = $("drift-animate-btn");
+  if (btn) btn.textContent = "▶ Curl to 30M";
+}
+
+function updateDriftOverlay() {
+  const { active, piApprox, horizonM } = state.drift;
+  const horizonP = Math.round(horizonM * 1_000_000);
+  const delta710 = 710 - 113 * Math.PI * 2;
+  const degDrift =
+    piApprox === "true"
+      ? (((delta710 / 710) * horizonP) * 180) / Math.PI
+      : 0;
+
+  scene.setDriftOverlay({
+    visible: active,
+    horizonMaxP: horizonM <= 1.31 ? dataset.maxPrime : horizonP,
+    piApprox,
+  });
+
+  $("drift-horizon-slider").value = horizonM;
+  $("drift-horizon-label").textContent =
+    horizonM <= 1.31 ? "1.30M (100k real)" : `${horizonM.toFixed(1)}M (extrapolated)`;
+  $("drift-angle-label").textContent =
+    piApprox === "true" ? `+${degDrift.toFixed(2)}° CCW` : "0.00° (Exact Straight!)";
+
+  document.querySelectorAll("#exp-drift-controls [data-pi]").forEach((btn) => {
+    const on = btn.dataset.pi === piApprox;
+    btn.classList.toggle("active", on);
+    btn.classList.toggle("primary", on);
+  });
+}
+
+function clearDriftMode(reapplyGeom = true) {
+  stopDriftAnimation();
+  const wasNonTruePi = state.drift.piApprox !== "true";
+  state.drift.active = false;
+  state.drift.piApprox = "true";
+  state.drift.horizonM = 1.3;
+  $("exp-drift-controls").style.display = "none";
+  scene.setDriftOverlay({ visible: false });
+  if (reapplyGeom && wasNonTruePi) {
+    applyGeometry(true);
+  }
+}
+
+function clearPredictOverlay() {
+  state.predict.overlayVisible = false;
+  state.predict.hoveredValue = null;
+  scene.setForecastState(null);
+  const topBtn = $("btn-predict-mode");
+  if (topBtn) {
+    topBtn.classList.remove("active");
+    topBtn.textContent = "◎ Predict";
+  }
+  const ovBtn = $("pred-overlay-toggle");
+  if (ovBtn) {
+    ovBtn.classList.remove("active", "emerald");
+    ovBtn.textContent = "Overlay: Off";
+  }
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.tab === tab)
+  );
+  document.querySelectorAll(".tab-pane").forEach((p) =>
+    p.classList.toggle("active", p.id === `tab-${tab}`)
+  );
+  // Ensure right drawer is visible when switching tabs
+  const rightEl = $("sidebar-right");
+  if (rightEl.classList.contains("collapsed")) {
+    rightEl.classList.remove("collapsed");
+    $("btn-toggle-right").classList.add("active");
+  }
+  if (tab === "analytics") renderAnalytics();
+  if (tab === "predict") {
+    state.predict.overlayVisible = true;
+    updatePrediction();
+  } else if (state.predict.overlayVisible) {
+    clearPredictOverlay();
+  }
+}
+
+function openPredictLab(anchorPrime, focusCamera = true) {
+  state.predict.anchorPrime = anchorPrime || dataset.maxPrime;
+  state.predict.revealed = false;
+  state.predict.overlayVisible = true;
+  switchTab("predict");
+  if (focusCamera) {
+    setTimeout(() => scene.flyToForecast(), 80);
+  }
+}
+
+function updatePrediction() {
+  const pr = state.predict;
+  const pred = predictNextPrime(dataset, pr.anchorPrime, {
+    wheelMod: pr.wheelMod,
+    windowSize: pr.windowSize,
+    useBiases: pr.useBiases,
+  });
+  pr.prediction = pred;
+
+  if (!pr.backtest) {
+    pr.backtest = runOracleBacktest(dataset, 1000);
+  }
+
+  // Sync 3D Forecast Overlay
+  if (pr.overlayVisible) {
+    scene.setForecastState({
+      prediction: pred,
+      revealed: pr.revealed,
+      hoveredValue: pr.hoveredValue,
+    });
+  } else {
+    scene.setForecastState(null);
+  }
+
+  // Update Predict UI controls
+  const topBtn = $("btn-predict-mode");
+  topBtn.classList.toggle("active", pr.overlayVisible);
+  topBtn.textContent = pr.overlayVisible ? "✕ Predict On" : "◎ Predict";
+
+  const ovBtn = $("pred-overlay-toggle");
+  ovBtn.classList.toggle("active", pr.overlayVisible);
+  ovBtn.classList.toggle("emerald", pr.overlayVisible);
+  ovBtn.textContent = pr.overlayVisible ? "Overlay: On" : "Overlay: Off";
+
+  $("pred-biases-toggle").classList.toggle("active", pr.useBiases);
+
+  $("pred-anchor-prime").textContent = pred.startPrime.toLocaleString();
+  if (pred.startIndex === dataset.count - 1) {
+    $("pred-anchor-sub").textContent = "p₁₀₀,₀₀₀ · Forecasting beyond 100k dataset!";
+  } else if (pred.startIndex >= 0) {
+    $("pred-anchor-sub").textContent = `${ordinal(pred.startIndex + 1)} prime · Mod 6 = ${pred.startPrime % 6}`;
+  } else {
+    $("pred-anchor-sub").textContent = `Beyond p₁₀₀,₀₀₀ · Mod 6 = ${pred.startPrime % 6}`;
+  }
+
+  $("pred-elim-badge").textContent = `${pred.eliminatedPct.toFixed(1)}% dead`;
+  document.querySelectorAll("#pred-wheel-chips .chip").forEach((el) => {
+    el.classList.toggle("active", Number(el.dataset.wheel) === pr.wheelMod);
+  });
+
+  $("pred-reveal-btn").textContent = pr.revealed
+    ? "↺ Hide Actual Next Prime"
+    : "✦ Reveal Actual Next Prime";
+
+  const revBanner = $("pred-reveal-banner");
+  if (pr.revealed) {
+    revBanner.style.display = "flex";
+    const rankStr = pred.actualRank
+      ? `Predicted Rank #${pred.actualRank} of ${pred.survivors.length} survivors`
+      : `Gap +${pred.actualGap} (beyond +${pred.windowSize} window)`;
+    const speedup = (pred.naiveTestsNeeded / Math.max(1, pred.oracleTestsNeeded)).toFixed(1);
+    $("pred-reveal-title").textContent = `Actual Next Prime: ${pred.actualNext.toLocaleString()} (+${pred.actualGap})`;
+    const higherMissed = pred.survivors.filter((c) => c.rank < (pred.actualRank || 999));
+    const factorNote =
+      higherMissed.length > 0
+        ? ` Top miss ${higherMissed[0].value.toLocaleString()} was killed by hidden factor ÷${higherMissed[0].smallestFactor}.`
+        : " Exact #1 Top Pick hit!";
+    $("pred-reveal-sub").textContent = `${rankStr} (${speedup}× fewer tests than naive).${factorNote}`;
+  } else {
+    revBanner.style.display = "none";
+  }
+
+  // KPIs
+  const topProb = pred.topCandidate ? (pred.topCandidate.prob * 100).toFixed(1) : "0.0";
+  const naiveProb = (pred.basePntProb * 100).toFixed(1);
+  $("pred-kpis").innerHTML = `
+    <div class="kv-card">
+      <div class="kv-label">Eliminated in +${pred.windowSize}</div>
+      <div class="kv-val gold">${pred.eliminatedCount} / ${pred.windowSize} (${pred.eliminatedPct.toFixed(0)}%)</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">Surviving Beacons</div>
+      <div class="kv-val cyan">${pred.survivors.length} candidates (${pred.wheelLift.toFixed(1)}× lift)</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">#1 Candidate Odds</div>
+      <div class="kv-val">${topProb}% (vs ${naiveProb}% naive)</div>
+    </div>
+    <div class="kv-card">
+      <div class="kv-label">P(gap ≤ ${pred.windowSize})</div>
+      <div class="kv-val">${((1 - pred.tailProb) * 100).toFixed(1)}%</div>
+    </div>
+  `;
+
+  // Ranked Candidate Rows
+  const listEl = $("pred-cand-list");
+  const maxP = Math.max(0.05, pred.topCandidate ? pred.topCandidate.prob : 0.2);
+  listEl.innerHTML = "";
+  pred.survivors.slice(0, 12).forEach((cand) => {
+    const row = document.createElement("div");
+    const isHit = pr.revealed && cand.isActualNext;
+    row.className = `cand-row${isHit ? " actual-hit" : ""}`;
+    const barPct = Math.round((cand.prob / maxP) * 100);
+
+    let tagHtml = "";
+    if (isHit) {
+      tagHtml = `<span class="cand-tag hit">PRIME!</span>`;
+    } else if (pr.revealed && cand.smallestFactor > 0) {
+      tagHtml = `<span class="cand-tag killed">÷${cand.smallestFactor}</span>`;
+    } else if (cand.onHighway) {
+      tagHtml = `<span class="cand-tag">Highway</span>`;
+    }
+
+    row.innerHTML = `
+      <span class="cand-rank">#${cand.rank}</span>
+      <div class="cand-bar-wrap">
+        <div class="cand-val-line">
+          <span>${cand.value.toLocaleString()}</span>
+          <span style="color:var(--text-muted)">+${cand.gap}</span>
+          ${tagHtml}
+        </div>
+        <div class="cand-bar-track">
+          <div class="cand-bar-fill" style="width:${barPct}%"></div>
+        </div>
+      </div>
+      <span style="color:${isHit ? "#6ee7b7" : "#fde68a"}">${(cand.prob * 100).toFixed(1)}%</span>
+    `;
+
+    row.addEventListener("mouseenter", () => {
+      pr.hoveredValue = cand.value;
+      if (pr.overlayVisible) {
+        scene.setForecastState({
+          prediction: pred,
+          revealed: pr.revealed,
+          hoveredValue: cand.value,
+        });
+      }
+    });
+    row.addEventListener("mouseleave", () => {
+      pr.hoveredValue = null;
+      if (pr.overlayVisible) {
+        scene.setForecastState({
+          prediction: pred,
+          revealed: pr.revealed,
+          hoveredValue: null,
+        });
+      }
+    });
+
+    listEl.appendChild(row);
+  });
+
+  // Backtest chart
+  renderBacktestChart($("chart-backtest"), pr.backtest, pr.wheelMod);
+  const activeRow = pr.backtest.find((r) => r.mod === pr.wheelMod);
+  if (activeRow) {
+    $("pred-backtest-sub").textContent =
+      `${activeRow.label}: avg ${activeRow.avgTests.toFixed(2)} tests (${activeRow.speedup.toFixed(1)}× faster than naive 12.5), Top-1 ${activeRow.top1Pct.toFixed(1)}%, Top-3 ${activeRow.top3Pct.toFixed(1)}%, Top-5 ${activeRow.top5Pct.toFixed(1)}%.`;
+  }
+}
+
+function closeExpedition() {
+  state.activeExpedition = -1;
+  $("expedition-card").classList.remove("visible");
+  $("btn-expeditions").classList.remove("active");
+  if (state.drift.active) {
+    clearDriftMode(true);
+  }
+}
+
+// 7. Growth Playback Animation
+let playRaf = 0;
+let playLastTime = 0;
+
+function togglePlayback() {
+  if (state.isPlaying) {
+    stopPlayback();
+  } else {
+    if (state.visibleCount >= dataset.count - 50) {
+      setVisibleCount(100);
+    }
+    state.isPlaying = true;
+    $("btn-play").textContent = "❚❚ Pause";
+    playLastTime = performance.now();
+    playRaf = requestAnimationFrame(stepPlayback);
+  }
+}
+
+function stopPlayback() {
+  state.isPlaying = false;
+  $("btn-play").textContent = "▶ Grow";
+  if (playRaf) cancelAnimationFrame(playRaf);
+  playRaf = 0;
+}
+
+function stepPlayback(now) {
+  if (!state.isPlaying) return;
+  const dt = Math.min(0.05, (now - playLastTime) / 1000);
+  playLastTime = now;
+
+  // Adaptive non-linear growth rate: slower at small N so early patterns breathe, faster toward 100k!
+  const speed = PLAY_SPEEDS[state.playSpeedIdx];
+  const baseRate = Math.max(220, state.visibleCount * 0.42);
+  const nextCount = state.visibleCount + baseRate * speed * dt;
+
+  if (nextCount >= dataset.count) {
+    setVisibleCount(dataset.count);
+    stopPlayback();
+    return;
+  }
+
+  setVisibleCount(nextCount);
+  if (sonifier.enabled) {
+    const idx = state.visibleCount - 1;
+    sonifier.playPrime(dataset.primes[idx], dataset.gapAfter[idx], true);
+  }
+  playRaf = requestAnimationFrame(stepPlayback);
+}
+
+// 8. Boot Application
+buildControls();
+scene.setSelectedIndex(state.pinnedIndex);
+renderInspector(state.pinnedIndex);
+launchExpedition(0);
