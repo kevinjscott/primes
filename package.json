@@ -3,14 +3,11 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "start": "bun run server.js",
+    "start": "bun run scripts/dev-server.js",
     "build": "bun run build.js"
   },
   "devDependencies": {
     "@types/bun": "latest"
-  },
-  "peerDependencies": {
-    "typescript": "^5"
   },
   "dependencies": {
     "three": "^0.187.0"

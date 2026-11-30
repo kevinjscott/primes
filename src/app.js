@@ -26,6 +26,7 @@ import {
   WHEEL_LEVELS,
 } from "./math/predictor.js";
 import { CONCEPTS_GUIDE, EXPEDITIONS } from "./ui/tours.js";
+import { CONVERGENT_STAGES } from "./math/deepScale.js";
 
 // 1. Compute the first 100,000 primes + all mathematical properties
 const dataset = generatePrimeDataset();
@@ -68,6 +69,16 @@ const state = {
     active: false,
     piApprox: "true",
     horizonM: 1.3,
+    animRaf: 0,
+  },
+  voids: {
+    active: false,
+    mode: "710", // "710" or "44"
+    preset: "none", // "none" | "div2" | "div5" | "div71" | "all"
+  },
+  deepScale: {
+    active: false,
+    maxP: 12_000_000,
     animRaf: 0,
   },
 };
@@ -540,6 +551,21 @@ function buildControls() {
     }
   });
 
+  // Build clickable 1..12 Expedition Chapter Strip
+  const chContainer = $("exp-chapters");
+  EXPEDITIONS.forEach((exp, idx) => {
+    const pill = document.createElement("button");
+    pill.className = "exp-pill";
+    pill.dataset.expIdx = String(idx);
+    pill.textContent = String(idx + 1);
+    pill.title = exp.title;
+    pill.addEventListener("click", () => {
+      $("exp-next").classList.remove("exp-next-pulse");
+      launchExpedition(idx);
+    });
+    chContainer.appendChild(pill);
+  });
+
   // Expeditions
   $("btn-expeditions").addEventListener("click", () => {
     if (state.activeExpedition === -1) {
@@ -549,14 +575,92 @@ function buildControls() {
     }
   });
   $("exp-prev").addEventListener("click", () => {
+    $("exp-next").classList.remove("exp-next-pulse");
     const prev = (state.activeExpedition - 1 + EXPEDITIONS.length) % EXPEDITIONS.length;
     launchExpedition(prev);
   });
   $("exp-next").addEventListener("click", () => {
+    $("exp-next").classList.remove("exp-next-pulse");
     const next = (state.activeExpedition + 1) % EXPEDITIONS.length;
     launchExpedition(next);
   });
   $("exp-close").addEventListener("click", closeExpedition);
+
+  // Expedition 3: Dark Voids X-Ray Controls
+  document.querySelectorAll("#exp-void-controls [data-void-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.voids.preset = btn.dataset.voidPreset;
+      updateVoidOverlay();
+    });
+  });
+
+  $("void-scale-710").addEventListener("click", () => {
+    state.voids.mode = "710";
+    state.spiralMode = "polar";
+    state.modulus = 710;
+    state.visibleCount = dataset.count;
+    applyGeometry(true);
+    applyVisuals();
+    setVisibleCount(dataset.count);
+    scene.flyTo(new THREE.Vector3(-3, 52, 138), new THREE.Vector3(-3, 52, 0), 850);
+    updateVoidOverlay();
+    syncUI();
+  });
+
+  $("void-scale-44").addEventListener("click", () => {
+    state.voids.mode = "44";
+    state.spiralMode = "polarSqrt";
+    state.modulus = 44;
+    applyGeometry(true);
+    applyVisuals();
+    setVisibleCount(25_000);
+    scene.flyTo(new THREE.Vector3(0, 0, 146), new THREE.Vector3(0, -4, 0), 850);
+    updateVoidOverlay();
+    syncUI();
+  });
+
+  // Expedition 5: Deep-Scale 40M Cosmic Zoom Controls
+  document.querySelectorAll("#exp-deep-controls [data-deep-p]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stopDeepScaleAnim();
+      state.deepScale.maxP = Number(btn.dataset.deepP);
+      updateDeepScale();
+    });
+  });
+
+  $("deep-zoom-slider").addEventListener("input", (e) => {
+    stopDeepScaleAnim();
+    const logVal = parseFloat(e.target.value);
+    state.deepScale.maxP = Math.round(Math.pow(10, logVal));
+    updateDeepScale();
+  });
+
+  $("deep-animate-btn").addEventListener("click", () => {
+    if (state.deepScale.animRaf) {
+      stopDeepScaleAnim();
+      return;
+    }
+    const minLog = 3.4; // ~2,500
+    const maxLog = Math.log10(40_000_000); // ~7.602
+    let curLog = Math.log10(Math.max(2500, state.deepScale.maxP));
+    if (curLog >= maxLog - 0.05) curLog = minLog;
+
+    $("deep-animate-btn").textContent = "❚❚ Pause Zoom";
+    let lastT = performance.now();
+    const step = (now) => {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      curLog = Math.min(maxLog, curLog + dt * 0.34);
+      state.deepScale.maxP = Math.round(Math.pow(10, curLog));
+      updateDeepScale();
+      if (curLog >= maxLog) {
+        stopDeepScaleAnim();
+        return;
+      }
+      state.deepScale.animRaf = requestAnimationFrame(step);
+    };
+    state.deepScale.animRaf = requestAnimationFrame(step);
+  });
 
   // Expedition 10: Irrational π Drift interactive controls
   document.querySelectorAll("#exp-drift-controls [data-pi]").forEach((btn) => {
@@ -702,6 +806,9 @@ function setModulus(m) {
 }
 
 function applyGeometry(animate = true) {
+  if (state.deepScale.active && state.spiralMode !== "polar") {
+    clearDeepScaleMode();
+  }
   scene.setGeometryLayout(
     {
       spiralMode: state.spiralMode,
@@ -1053,10 +1160,24 @@ function launchExpedition(index) {
   $("expedition-card").classList.add("visible");
   $("btn-expeditions").classList.add("active");
 
+  document.querySelectorAll("#exp-chapters .exp-pill").forEach((pill) => {
+    pill.classList.toggle("active", Number(pill.dataset.expIdx) === index);
+  });
+
   if (exp.predictMode) {
     openPredictLab(dataset.maxPrime, true);
   } else if (state.predict.overlayVisible) {
     clearPredictOverlay();
+  }
+
+  if (exp.voidMode) {
+    state.voids.active = true;
+    state.voids.mode = "710";
+    state.voids.preset = "none";
+    $("exp-void-controls").style.display = "flex";
+    updateVoidOverlay();
+  } else if (state.voids.active) {
+    clearVoidMode();
   }
 
   if (exp.driftMode) {
@@ -1069,7 +1190,134 @@ function launchExpedition(index) {
     clearDriftMode(false);
   }
 
+  if (exp.deepScaleMode) {
+    state.deepScale.active = true;
+    state.deepScale.maxP = 18_000_000; // Land immediately on dramatic 18M curving pinwheel!
+    $("exp-deep-controls").style.display = "flex";
+    updateDeepScale();
+  } else if (state.deepScale.active) {
+    clearDeepScaleMode();
+  }
+
   syncUI();
+}
+
+function updateVoidOverlay() {
+  const { active, mode, preset } = state.voids;
+  const is710 = mode === "710";
+  let mask = [0, 0, 0];
+  if (preset === "div2") mask = [1, 0, 0];
+  else if (preset === "div5") mask = [0, is710 ? 1 : 0, 0];
+  else if (preset === "div71") mask = [0, 0, 1];
+  else if (preset === "all") mask = [1, is710 ? 1 : 0, 1];
+
+  scene.setVoidGhostOverlay({
+    visible: active && preset !== "none",
+    mode,
+    mask,
+  });
+
+  $("void-scale-710").classList.toggle("active", is710);
+  $("void-scale-710").classList.toggle("primary", is710);
+  $("void-scale-44").classList.toggle("active", !is710);
+  $("void-scale-44").classList.toggle("primary", !is710);
+
+  // Update button labels for 710 vs 44 factorizations
+  const btnDiv2 = document.querySelector('[data-void-preset="div2"]');
+  const btnDiv5 = document.querySelector('[data-void-preset="div5"]');
+  const btnDiv71 = document.querySelector('[data-void-preset="div71"]');
+  const btnAll = document.querySelector('[data-void-preset="all"]');
+  if (is710) {
+    btnDiv2.textContent = "+ ÷2 Even (355)";
+    btnDiv5.style.display = "inline-flex";
+    btnDiv71.textContent = "+ ÷71 Canyon (4)";
+    btnAll.textContent = "Fill All 430";
+  } else {
+    btnDiv2.textContent = "+ ÷2 Even (22)";
+    btnDiv5.style.display = "none";
+    btnDiv71.textContent = "+ ÷11 Canyon (2)";
+    btnAll.textContent = "Fill All 24";
+  }
+
+  document.querySelectorAll("#exp-void-controls [data-void-preset]").forEach((btn) => {
+    const on = btn.dataset.voidPreset === preset;
+    btn.classList.toggle("active", on);
+    if (btn.dataset.voidPreset !== "all") btn.classList.toggle("primary", on);
+  });
+
+  const statusEl = $("void-status-line");
+  if (is710) {
+    const msgs = {
+      none: "280 prime spokes · 430 composite spokes hidden as pitch-black corridors (60.6% empty space)",
+      div2: "Ruby ghosts: 355 even spokes (÷2) — 50.0% of the entire Polar disk is forbidden to odd primes!",
+      div5: "Amber ghosts: 71 odd multiples of 5 (÷5) — carving secondary dark lanes alongside the even voids",
+      div71: "Violet ghosts: the 4 rare odd non-5 spokes divisible by 71 — creating the widest dark canyons!",
+      all: "All 430 dead spokes revealed (355 ÷2 + 71 ÷5 + 4 ÷71) — every single dark corridor is explained!",
+    };
+    statusEl.textContent = msgs[preset] || msgs.none;
+  } else {
+    const msgs = {
+      none: "44-arm inner core (44 = 2² × 11): 20 prime arms · 24 dead arms (54.5% empty space)",
+      div2: "Ruby ghosts: 22 even arms (÷2) fill half the 44-arm galaxy",
+      div71: "Violet ghosts: 2 dramatic odd ÷11 symmetry canyons slicing right through the 44-arm spiral!",
+      all: "All 24 dead arms filled (22 ÷2 + 2 ÷11) — zero unexplained dark lanes left!",
+    };
+    statusEl.textContent = msgs[preset] || msgs.none;
+  }
+}
+
+function clearVoidMode() {
+  state.voids.active = false;
+  state.voids.preset = "none";
+  $("exp-void-controls").style.display = "none";
+  scene.setVoidGhostOverlay({ visible: false });
+}
+
+function stopDeepScaleAnim() {
+  if (state.deepScale.animRaf) {
+    cancelAnimationFrame(state.deepScale.animRaf);
+    state.deepScale.animRaf = 0;
+  }
+  const btn = $("deep-animate-btn");
+  if (btn) btn.textContent = "▶ Zoom 2K → 40M";
+}
+
+function updateDeepScale() {
+  const { active, maxP } = state.deepScale;
+  scene.setDeepScaleMode({ active, maxP });
+
+  const logV = Math.log10(Math.max(2500, Math.min(40_000_000, maxP)));
+  $("deep-zoom-slider").value = logV;
+  $("deep-maxp-label").textContent = maxP.toLocaleString();
+
+  // Compute exact 710-ray CCW bend at this maxP
+  const delta710 = 710 - 113 * Math.PI * 2;
+  const bend710Deg = (((delta710 / 710) * maxP) * 180) / Math.PI;
+
+  const stage =
+    CONVERGENT_STAGES.find((s) => maxP <= s.maxRange) ||
+    CONVERGENT_STAGES[CONVERGENT_STAGES.length - 1];
+  $("deep-stage-badge").textContent =
+    maxP >= 500_000
+      ? `${stage.convergent} · +${bend710Deg.toFixed(1)}° CCW`
+      : `${stage.convergent} (${stage.dir})`;
+
+  document.querySelectorAll("#exp-deep-controls [data-deep-p]").forEach((btn) => {
+    const target = Number(btn.dataset.deepP);
+    const close = Math.abs(Math.log10(target) - logV) < 0.18;
+    btn.classList.toggle("active", close);
+    btn.classList.toggle("primary", close);
+  });
+
+  statusSub.textContent = `Cosmic Zoom · p ≤ ${maxP.toLocaleString()} (${stage.convergent.split(" ")[0]})`;
+}
+
+function clearDeepScaleMode() {
+  stopDeepScaleAnim();
+  state.deepScale.active = false;
+  $("exp-deep-controls").style.display = "none";
+  scene.setDeepScaleMode({ active: false });
+  updateRangeLabels();
 }
 
 function stopDriftAnimation() {
@@ -1336,9 +1584,9 @@ function closeExpedition() {
   state.activeExpedition = -1;
   $("expedition-card").classList.remove("visible");
   $("btn-expeditions").classList.remove("active");
-  if (state.drift.active) {
-    clearDriftMode(true);
-  }
+  if (state.voids.active) clearVoidMode();
+  if (state.drift.active) clearDriftMode(true);
+  if (state.deepScale.active) clearDeepScaleMode();
 }
 
 // 7. Growth Playback Animation

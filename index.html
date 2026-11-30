@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Prime Spiral Observatory — First 100,000 Primes in 3D</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='35%25' r='65%25'%3E%3Cstop offset='0%25' stop-color='%23fef08a'/%3E%3Cstop offset='55%25' stop-color='%2338bdf8'/%3E%3Cstop offset='100%25' stop-color='%231d4ed8'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='30' fill='url(%23g)'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
   <script type="importmap">
     {
@@ -333,10 +334,37 @@
     <!-- Bottom Playback & Guided Expedition Dock -->
     <div class="bottom-dock">
       <div id="expedition-card" class="expedition-card glass">
+        <div class="expedition-chapters-row">
+          <span class="exp-kicker">✦ GUIDED EXPEDITIONS</span>
+          <div id="exp-chapters" class="exp-chapters"></div>
+        </div>
         <div class="expedition-top">
           <span class="expedition-title" id="exp-title"></span>
         </div>
         <div class="expedition-body" id="exp-body"></div>
+
+        <!-- Expedition 3: Dark Voids X-Ray Ghost Controls -->
+        <div id="exp-void-controls" class="drift-controls" style="display:none;">
+          <div class="drift-row">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span style="font-size:10.5px;color:var(--text-dim);font-weight:600;text-transform:uppercase;">X-Ray Voids:</span>
+              <button class="btn btn-sm active primary" data-void-preset="none">Empty Voids</button>
+              <button class="btn btn-sm" data-void-preset="div2" style="color:#fda4af;">+ ÷2 Even (355)</button>
+              <button class="btn btn-sm" data-void-preset="div5" style="color:#fcd34d;">+ ÷5 Odd (71)</button>
+              <button class="btn btn-sm" data-void-preset="div71" style="color:#d8b4fe;">+ ÷71 Canyon (4)</button>
+              <button class="btn btn-sm gold" data-void-preset="all">Fill All 430</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button id="void-scale-710" class="btn btn-sm primary active">710 Voids</button>
+              <button id="void-scale-44" class="btn btn-sm">44 Voids</button>
+            </div>
+          </div>
+          <div id="void-status-line" style="font-family:var(--mono);font-size:10.5px;color:#cbd5e1;">
+            Showing 280 prime spokes · 430 composite spokes hidden as pitch-black corridors (60.6% empty space)
+          </div>
+        </div>
+
+        <!-- Expedition 4: π's Irrational Drift Controls -->
         <div id="exp-drift-controls" class="drift-controls" style="display:none;">
           <div class="drift-row">
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
@@ -357,12 +385,33 @@
             <button id="drift-animate-btn" class="btn btn-sm gold">▶ Curl to 30M</button>
           </div>
         </div>
+
+        <!-- Expedition 5: Deep-Scale 40M Cosmic Zoom Staircase -->
+        <div id="exp-deep-controls" class="drift-controls" style="display:none;">
+          <div class="drift-row">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span style="font-size:10.5px;color:var(--text-dim);font-weight:600;text-transform:uppercase;">Scale:</span>
+              <button class="btn btn-sm" data-deep-p="6000">6K (44/7 CCW)</button>
+              <button class="btn btn-sm" data-deep-p="45000">45K (333/53 CW)</button>
+              <button class="btn btn-sm" data-deep-p="1300000">1.3M (710/113)</button>
+              <button class="btn btn-sm" data-deep-p="12000000">12M (Curving)</button>
+              <button class="btn btn-sm" data-deep-p="40000000">40M (Pinwheel!)</button>
+            </div>
+            <button id="deep-animate-btn" class="btn btn-sm gold">▶ Zoom 2K → 40M</button>
+          </div>
+          <div class="drift-row" style="gap:10px;">
+            <span style="font-size:11px;color:var(--text-dim);white-space:nowrap;">Max Prime <strong id="deep-maxp-label" style="color:#fde047;font-family:var(--mono);">40,000,000</strong></span>
+            <input id="deep-zoom-slider" type="range" min="3.4" max="7.602" step="0.005" value="7.0" style="flex:1;" />
+            <span id="deep-stage-badge" style="font-family:var(--mono);font-size:10.5px;color:#38bdf8;white-space:nowrap;">710 / 113 → Pinwheel</span>
+          </div>
+        </div>
+
         <div class="expedition-footer">
           <span class="expedition-tag" id="exp-tag"></span>
           <div class="expedition-nav">
             <button id="exp-prev" class="btn btn-sm exp-nav-btn">← Prev</button>
-            <span id="exp-counter" class="exp-counter">1 / 10</span>
-            <button id="exp-next" class="btn btn-sm primary exp-nav-btn">Next →</button>
+            <span id="exp-counter" class="exp-counter">1 / 12</span>
+            <button id="exp-next" class="btn btn-sm primary exp-nav-btn exp-next-pulse">Next →</button>
             <button id="exp-close" class="btn btn-sm exp-close-btn" title="Close Expedition">✕</button>
           </div>
         </div>
@@ -383,6 +432,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/app.js"></script>
 </body>
 </html>

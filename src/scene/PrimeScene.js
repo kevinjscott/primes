@@ -5,11 +5,15 @@ import {
   computeSpiralPositions,
   computeVisualAttributes,
 } from "../math/spirals.js";
+import { getDeepScaleDataset, getVoidGhostDataset } from "../math/deepScale.js";
 import {
+  DEEP_SCALE_VERTEX_SHADER,
   FORECAST_FRAGMENT_SHADER,
   FORECAST_VERTEX_SHADER,
   PRIME_FRAGMENT_SHADER,
   PRIME_VERTEX_SHADER,
+  VOID_GHOST_FRAGMENT_SHADER,
+  VOID_GHOST_VERTEX_SHADER,
 } from "./shaders.js";
 
 function easeInOutCubic(t) {
@@ -649,6 +653,92 @@ export class PrimeScene {
     }
 
     this.driftGroup.visible = true;
+  }
+
+  // Deep-Scale Cosmic Zoom Layer (160,000 REAL primes from p=2 up to p=40,000,000!)
+  setDeepScaleMode({ active = false, maxP = 1_300_000 } = {}) {
+    if (!active) {
+      if (this.deepScalePoints) this.deepScalePoints.visible = false;
+      this.points.visible = true;
+      return;
+    }
+
+    if (!this.deepScalePoints) {
+      const ds = getDeepScaleDataset(this.dataset);
+      const geom = new THREE.BufferGeometry();
+      // Dummy position attribute required by Three.js Points draw count
+      geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(ds.count * 3), 3));
+      geom.setAttribute("aPrime", new THREE.BufferAttribute(ds.primeVals, 1));
+      geom.setAttribute("aAngle", new THREE.BufferAttribute(ds.angles, 1));
+      geom.setAttribute("aColor", new THREE.BufferAttribute(ds.colors, 3));
+      geom.setAttribute("aTier", new THREE.BufferAttribute(ds.tiers, 1));
+      const idxArr = new Float32Array(ds.count);
+      for (let i = 0; i < ds.count; i++) idxArr[i] = i;
+      geom.setAttribute("aIdx", new THREE.BufferAttribute(idxArr, 1));
+      geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 180);
+
+      this.deepScaleMat = new THREE.ShaderMaterial({
+        vertexShader: DEEP_SCALE_VERTEX_SHADER,
+        fragmentShader: PRIME_FRAGMENT_SHADER,
+        uniforms: {
+          uMaxP: { value: maxP },
+          uPointSize: { value: 2.3 },
+          uPixelRatio: { value: this.pixelRatio },
+          uGlow: { value: 0.45 },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+
+      this.deepScalePoints = new THREE.Points(geom, this.deepScaleMat);
+      this.deepScalePoints.frustumCulled = false;
+      this.scene.add(this.deepScalePoints);
+    }
+
+    this.deepScaleMat.uniforms.uMaxP.value = Math.max(2000, Math.min(40_000_000, maxP));
+    this.deepScalePoints.visible = true;
+    this.points.visible = false;
+  }
+
+  // Dark Void X-Ray Composite Ghost Layer (reveals ÷2, ÷5, ÷71 or ÷11 composites filling the dark voids)
+  setVoidGhostOverlay({ visible = false, mode = "710", mask = [0, 0, 0] } = {}) {
+    if (!this.voidGhostMeshes) this.voidGhostMeshes = {};
+
+    // Hide all existing void ghost meshes first
+    Object.values(this.voidGhostMeshes).forEach((m) => (m.visible = false));
+
+    if (!visible) return;
+
+    if (!this.voidGhostMeshes[mode]) {
+      const vg = getVoidGhostDataset(this.dataset, mode);
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(vg.positions, 3));
+      geom.setAttribute("aColor", new THREE.BufferAttribute(vg.colors, 3));
+      geom.setAttribute("aKind", new THREE.BufferAttribute(vg.kinds, 1));
+      geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 180);
+
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: VOID_GHOST_VERTEX_SHADER,
+        fragmentShader: VOID_GHOST_FRAGMENT_SHADER,
+        uniforms: {
+          uShowMask: { value: new THREE.Vector3(0, 0, 0) },
+          uPixelRatio: { value: this.pixelRatio },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+
+      const pts = new THREE.Points(geom, mat);
+      pts.frustumCulled = false;
+      this.scene.add(pts);
+      this.voidGhostMeshes[mode] = pts;
+    }
+
+    const mesh = this.voidGhostMeshes[mode];
+    mesh.material.uniforms.uShowMask.value.set(mask[0] || 0, mask[1] || 0, mask[2] || 0);
+    mesh.visible = true;
   }
 
   _updatePolyLineGeometry() {

@@ -1,7 +1,7 @@
 import { join, normalize } from "path";
 
 const PORT = Number(process.env.PORT || 4173);
-const ROOT = import.meta.dir;
+const ROOT = join(import.meta.dir, "..");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",

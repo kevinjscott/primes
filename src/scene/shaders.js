@@ -203,3 +203,131 @@ export const FORECAST_FRAGMENT_SHADER = /* glsl */ `
     gl_FragColor = vec4(vec3(1.0, 0.98, 0.9), alpha);
   }
 `;
+
+// GPU Cosmic Zoom Shader (2,500 -> 40,000,000 REAL primes in real time)
+export const DEEP_SCALE_VERTEX_SHADER = /* glsl */ `
+  attribute float aPrime;
+  attribute float aAngle;
+  attribute vec3 aColor;
+  attribute float aTier;
+  attribute float aIdx;
+
+  uniform float uMaxP;
+  uniform float uPointSize;
+  uniform float uPixelRatio;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vHighlight;
+  varying float vPointSize;
+
+  void main() {
+    if (aPrime > uMaxP) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      vColor = vec3(0.0);
+      vHighlight = 0.0;
+      vPointSize = 0.0;
+      return;
+    }
+
+    // Thin dense inner tier smoothly when zoomed out beyond 2M so center stays razor-sharp
+    if (aTier < 0.5 && uMaxP > 2000000.0) {
+      float stride = floor(clamp(uMaxP / 1200000.0, 1.0, 32.0));
+      if (mod(aIdx, stride) > 0.5) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        vAlpha = 0.0;
+        vColor = vec3(0.0);
+        vHighlight = 0.0;
+        vPointSize = 0.0;
+        return;
+      }
+    }
+
+    float r = (aPrime / uMaxP) * 100.0;
+    vec3 pos = vec3(r * cos(aAngle), r * sin(aAngle), 0.0);
+
+    vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+
+    float dist = max(1.0, -mvPosition.z);
+    float zoomScale = pow(220.0 / dist, 0.52);
+    // Slightly larger dots when zoomed in tightly to small N (e.g. 2,500 primes)
+    float densityBoost = uMaxP < 40000.0 ? 1.55 : (uMaxP < 300000.0 ? 1.2 : 1.0);
+    float px = clamp(uPointSize * densityBoost * zoomScale * uPixelRatio, 1.45 * uPixelRatio, 10.5 * uPixelRatio);
+
+    gl_PointSize = px;
+    vPointSize = px;
+    vColor = aColor;
+    vAlpha = 0.94;
+    vHighlight = 0.0;
+  }
+`;
+
+// Dark Void X-Ray Composite Ghosts Shader
+export const VOID_GHOST_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aKind;
+
+  uniform vec3 uShowMask; // x = div2, y = div5, z = div71/div11
+  uniform float uPixelRatio;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vPointSize;
+
+  void main() {
+    float vis = 0.0;
+    float sz = 2.0;
+    if (aKind < 1.5) {
+      vis = uShowMask.x;
+      sz = 2.0;
+    } else if (aKind < 2.5) {
+      vis = uShowMask.y;
+      sz = 2.5;
+    } else {
+      vis = uShowMask.z;
+      sz = 3.4;
+    }
+
+    if (vis < 0.05) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      vColor = vec3(0.0);
+      vPointSize = 0.0;
+      return;
+    }
+
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+
+    float dist = max(1.0, -mvPosition.z);
+    float zoomScale = pow(220.0 / dist, 0.5);
+    float px = clamp(sz * zoomScale * uPixelRatio, 1.5 * uPixelRatio, 9.0 * uPixelRatio);
+
+    gl_PointSize = px;
+    vPointSize = px;
+    vColor = aColor;
+    vAlpha = vis * (aKind > 2.5 ? 0.95 : 0.72);
+  }
+`;
+
+export const VOID_GHOST_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vPointSize;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    float aa = clamp(1.25 / max(vPointSize, 2.0), 0.02, 0.14);
+    float disc = 1.0 - smoothstep(0.36 - aa, 0.36 + aa, d);
+    gl_FragColor = vec4(vColor, disc * vAlpha);
+  }
+`;
