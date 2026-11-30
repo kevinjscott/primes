@@ -3,7 +3,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "start": "bun run server.js"
+    "start": "bun run server.js",
+    "build": "bun run build.js"
   },
   "devDependencies": {
     "@types/bun": "latest"
