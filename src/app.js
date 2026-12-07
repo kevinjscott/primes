@@ -81,6 +81,19 @@ const state = {
     maxP: 12_000_000,
     animRaf: 0,
   },
+  basics: {
+    active: false,
+    primeCount: 6,
+    showComposites: true,
+    showGuides: true,
+    intro: null,
+    animRaf: 0,
+  },
+  radians: {
+    active: false,
+    theta: 1.0,
+    animRaf: 0,
+  },
 };
 
 const PLAY_SPEEDS = [1, 2, 5, 12];
@@ -142,6 +155,9 @@ function buildControls() {
       <span class="spiral-card-formula">${mode.formula}</span>
     `;
     btn.addEventListener("click", () => {
+      if (state.radians.active) clearRadiansMode();
+      if (state.basics.active) clearBasicsMode();
+      if (state.deepScale.active) clearDeepScaleMode();
       state.spiralMode = mode.id;
       applyGeometry(true);
       syncUI();
@@ -497,7 +513,11 @@ function buildControls() {
   });
 
   $("btn-reset-cam").addEventListener("click", () => {
-    scene.resetCamera(state.elevationMode !== "flat");
+    if (state.radians.active || state.basics.active) {
+      flyToBasics(750);
+    } else {
+      scene.resetCamera(state.elevationMode !== "flat");
+    }
   });
 
   $("btn-audio").addEventListener("click", () => {
@@ -586,7 +606,183 @@ function buildControls() {
   });
   $("exp-close").addEventListener("click", closeExpedition);
 
-  // Expedition 3: Dark Voids X-Ray Controls
+  // Expedition 1: What Is a Radian? Controls
+  document.querySelectorAll("#exp-radians-controls [data-rad]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stopRadiansAnim();
+      state.radians.theta = parseFloat(btn.dataset.rad);
+      updateRadiansView();
+    });
+  });
+
+  $("radians-slider").addEventListener("input", (e) => {
+    stopRadiansAnim();
+    state.radians.theta = parseFloat(e.target.value);
+    updateRadiansView();
+  });
+
+  $("radians-animate-btn").addEventListener("click", () => {
+    if (state.radians.animRaf) {
+      stopRadiansAnim();
+      return;
+    }
+    const TWO_PI = Math.PI * 2;
+    if (state.radians.theta >= TWO_PI - 0.08 || Math.abs(state.radians.theta - 1.0) < 0.05) {
+      state.radians.theta = 0.05;
+      updateRadiansView();
+    }
+    $("radians-animate-btn").textContent = "❚❚ Pause";
+
+    // Brief cinematic dwell pauses at 1 rad, π, and 6 rad so the key landmarks sink in
+    const landmarks = [
+      { val: 1.0, done: state.radians.theta > 1.02 },
+      { val: Math.PI, done: state.radians.theta > Math.PI + 0.02 },
+      { val: 6.0, done: state.radians.theta > 6.02 },
+    ];
+    let holdUntil = 0;
+    let lastT = performance.now();
+
+    const step = (now) => {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+
+      if (now < holdUntil) {
+        state.radians.animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      const prev = state.radians.theta;
+      let next = Math.min(TWO_PI, prev + dt * 0.56);
+
+      for (const lm of landmarks) {
+        if (!lm.done && prev < lm.val && next >= lm.val) {
+          lm.done = true;
+          next = lm.val;
+          holdUntil = now + 950;
+          break;
+        }
+      }
+
+      state.radians.theta = next;
+      updateRadiansView();
+
+      if (next >= TWO_PI) {
+        stopRadiansAnim();
+        return;
+      }
+      state.radians.animRaf = requestAnimationFrame(step);
+    };
+    state.radians.animRaf = requestAnimationFrame(step);
+  });
+
+  // Expedition 2: Spiral Basics & Polar Coordinate System Controls
+  $("basics-1d-btn").addEventListener("click", () => {
+    stopBasicsAnim();
+    state.basics.intro = { phase: "axis", maxInt: 13 };
+    state.basics.primeCount = 6;
+    updateBasicsView(false);
+  });
+
+  $("basics-step-prev").addEventListener("click", () => {
+    stopBasicsAnim();
+    const intro = state.basics.intro;
+    if (intro && intro.phase === "axis") {
+      return;
+    }
+    if (intro && intro.phase === "sweep") {
+      const nextDrop = Math.max(0, (intro.droppedCount || 0) - 1);
+      if (nextDrop === 0) {
+        state.basics.intro = { phase: "axis", maxInt: 13 };
+        updateBasicsView(false);
+      } else {
+        state.basics.intro = { phase: "sweep", droppedCount: nextDrop, activeIdx: -1, sweepFrac: 1 };
+        state.basics.primeCount = nextDrop;
+        updateBasicsView(true);
+      }
+      return;
+    }
+    if (state.basics.primeCount === 6) {
+      state.basics.intro = { phase: "sweep", droppedCount: 5, activeIdx: -1, sweepFrac: 1 };
+      state.basics.primeCount = 5;
+      updateBasicsView(true);
+      return;
+    }
+    if (state.basics.primeCount > 1) {
+      state.basics.primeCount -= 1;
+      updateBasicsView(true);
+    } else {
+      state.basics.intro = { phase: "axis", maxInt: 13 };
+      updateBasicsView(false);
+    }
+  });
+
+  $("basics-step-next").addEventListener("click", () => {
+    stopBasicsAnim();
+    const intro = state.basics.intro;
+    if (intro && intro.phase === "axis") {
+      animateSingleBasicsSweep(0);
+      return;
+    }
+    if (intro && intro.phase === "sweep") {
+      const nextIdx = intro.activeIdx >= 0 ? intro.activeIdx : intro.droppedCount;
+      if (nextIdx < 6) {
+        animateSingleBasicsSweep(nextIdx);
+        return;
+      }
+      state.basics.intro = null;
+      state.basics.primeCount = 6;
+      updateBasicsView(true);
+      return;
+    }
+    if (state.basics.primeCount < 1000) {
+      state.basics.primeCount += 1;
+      updateBasicsView(true);
+    }
+  });
+
+  document.querySelectorAll("#exp-basics-controls [data-basics-n]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stopBasicsAnim();
+      state.basics.intro = null;
+      state.basics.primeCount = Number(btn.dataset.basicsN);
+      updateBasicsView(true);
+    });
+  });
+
+  $("basics-count-slider").addEventListener("input", (e) => {
+    stopBasicsAnim();
+    state.basics.intro = null;
+    state.basics.primeCount = sliderToBasicsCount(Number(e.target.value));
+    updateBasicsView(false);
+  });
+
+  $("basics-toggle-comp").addEventListener("click", () => {
+    state.basics.showComposites = !state.basics.showComposites;
+    updateBasicsView(false);
+  });
+
+  $("basics-toggle-guides").addEventListener("click", () => {
+    state.basics.showGuides = !state.basics.showGuides;
+    updateBasicsView(false);
+  });
+
+  $("basics-animate-btn").addEventListener("click", () => {
+    if (state.basics.animRaf) {
+      stopBasicsAnim();
+      return;
+    }
+    const startFromBeginning =
+      Boolean(state.basics.intro) ||
+      state.basics.primeCount <= 6 ||
+      state.basics.primeCount >= 495;
+    if (startFromBeginning) {
+      startBasicsChoreography({ continueTo500: true });
+    } else {
+      startBasicsGrowthTo500();
+    }
+  });
+
+  // Expedition 4: Dark Voids X-Ray Controls
   document.querySelectorAll("#exp-void-controls [data-void-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.voids.preset = btn.dataset.voidPreset;
@@ -733,13 +929,24 @@ function buildControls() {
 
   // Growth Playback Bar
   $("range-slider").addEventListener("input", (e) => {
+    if (state.radians.active) clearRadiansMode();
+    if (state.basics.active) clearBasicsMode();
+    if (state.deepScale.active) clearDeepScaleMode();
     setVisibleCount(parseInt(e.target.value, 10));
   });
   $("btn-range-full").addEventListener("click", () => {
+    if (state.radians.active) clearRadiansMode();
+    if (state.basics.active) clearBasicsMode();
+    if (state.deepScale.active) clearDeepScaleMode();
     stopPlayback();
     setVisibleCount(dataset.count);
   });
-  $("btn-play").addEventListener("click", togglePlayback);
+  $("btn-play").addEventListener("click", () => {
+    if (state.radians.active) clearRadiansMode();
+    if (state.basics.active) clearBasicsMode();
+    if (state.deepScale.active) clearDeepScaleMode();
+    togglePlayback();
+  });
   $("btn-speed").addEventListener("click", () => {
     state.playSpeedIdx = (state.playSpeedIdx + 1) % PLAY_SPEEDS.length;
     $("btn-speed").textContent = `${PLAY_SPEEDS[state.playSpeedIdx]}×`;
@@ -751,13 +958,22 @@ function buildControls() {
     if (e.key >= "1" && e.key <= "6") {
       const idx = parseInt(e.key, 10) - 1;
       if (SPIRAL_MODES[idx]) {
+        if (state.radians.active) clearRadiansMode();
+        if (state.basics.active) clearBasicsMode();
+        if (state.deepScale.active) clearDeepScaleMode();
         state.spiralMode = SPIRAL_MODES[idx].id;
         applyGeometry(true);
         syncUI();
       }
     } else if (e.code === "Space") {
       e.preventDefault();
-      togglePlayback();
+      if (state.radians.active) {
+        $("radians-animate-btn").click();
+      } else if (state.basics.active) {
+        $("basics-animate-btn").click();
+      } else {
+        togglePlayback();
+      }
     } else if (e.key === "p" || e.key === "P") {
       setDragMode(scene.interactionMode === "pan" ? "orbit" : "pan");
     } else if (e.key === "w" || e.key === "W") {
@@ -769,7 +985,11 @@ function buildControls() {
     } else if (e.key === "d" || e.key === "D") {
       scene.panByScreenDelta(65, 0);
     } else if (e.key === "r" || e.key === "R") {
-      scene.resetCamera(state.elevationMode !== "flat");
+      if (state.radians.active || state.basics.active) {
+        flyToBasics(750);
+      } else {
+        scene.resetCamera(state.elevationMode !== "flat");
+      }
     } else if (e.key === "h" || e.key === "H") {
       toggleHud();
     } else if (e.key === "Escape") {
@@ -783,6 +1003,18 @@ function buildControls() {
     } else if (e.key === "ArrowLeft" && state.activeExpedition !== -1) {
       launchExpedition((state.activeExpedition - 1 + EXPEDITIONS.length) % EXPEDITIONS.length);
     }
+  });
+
+  // Re-center framed coordinate views cleanly when window resizes
+  let resizeFitTimer = 0;
+  window.addEventListener("resize", () => {
+    if (!state.radians.active && !state.basics.active) return;
+    clearTimeout(resizeFitTimer);
+    resizeFitTimer = setTimeout(() => {
+      if (state.radians.active || state.basics.active) {
+        flyToBasics(300);
+      }
+    }, 80);
   });
 }
 
@@ -957,7 +1189,9 @@ function updateRangeLabels() {
   $("range-slider").value = n;
   $("range-count-label").textContent = `${n.toLocaleString()} primes`;
   $("range-maxp-label").textContent = `max p = ${maxP.toLocaleString()}`;
-  statusSub.textContent = `${n.toLocaleString()} / 100,000 primes · p ≤ ${maxP.toLocaleString()}`;
+  if (!state.radians.active && !state.basics.active && !state.deepScale.active) {
+    statusSub.textContent = `${n.toLocaleString()} / 100,000 primes · p ≤ ${maxP.toLocaleString()}`;
+  }
 }
 
 let analyticsTimer = 0;
@@ -1199,7 +1433,468 @@ function launchExpedition(index) {
     clearDeepScaleMode();
   }
 
+  if (!exp.radiansMode && state.radians.active) {
+    clearRadiansMode();
+  }
+  if (!exp.basicsMode && state.basics.active) {
+    clearBasicsMode();
+  }
+
+  if (exp.radiansMode) {
+    state.radians.active = true;
+    state.radians.theta = 1.0;
+    $("exp-radians-controls").style.display = "flex";
+    syncUI();
+    updateRadiansView();
+    requestAnimationFrame(() => flyToBasics(850));
+    return;
+  }
+
+  if (exp.basicsMode) {
+    state.basics.active = true;
+    state.basics.primeCount = 6;
+    state.basics.showComposites = true;
+    state.basics.showGuides = true;
+    state.basics.intro = { phase: "axis", maxInt: 1 };
+    $("exp-basics-controls").style.display = "flex";
+    syncUI();
+    updateBasicsView(false, false);
+    requestAnimationFrame(() => {
+      flyToBasics(850);
+      startBasicsChoreography({ continueTo500: false });
+    });
+    return;
+  }
+
   syncUI();
+}
+
+function stopRadiansAnim() {
+  if (state.radians.animRaf) {
+    cancelAnimationFrame(state.radians.animRaf);
+    state.radians.animRaf = 0;
+  }
+  const btn = $("radians-animate-btn");
+  if (btn) btn.textContent = "▶ Wrap Around Circle";
+}
+
+function updateRadiansView() {
+  const { active, theta } = state.radians;
+  scene.setRadiansMode({ active, theta });
+
+  const TWO_PI = Math.PI * 2;
+  const deg = ((theta * 180) / Math.PI).toFixed(1);
+  $("radians-slider").value = theta.toFixed(2);
+  $("radians-angle-label").textContent =
+    Math.abs(theta - Math.PI) < 0.015
+      ? `π ≈ 3.14 rad (180.0°)`
+      : Math.abs(theta - TWO_PI) < 0.02
+        ? `2π ≈ 6.28 rad (360.0°)`
+        : `${theta.toFixed(2)} rad (${deg}°)`;
+  $("radians-arc-label").textContent = `Arc = ${theta.toFixed(2)}·r`;
+
+  document.querySelectorAll("#exp-radians-controls [data-rad]").forEach((btn) => {
+    const target = parseFloat(btn.dataset.rad);
+    const on = Math.abs(target - theta) < 0.04;
+    btn.classList.toggle("active", on);
+    btn.classList.toggle("primary", on);
+  });
+
+  const statusEl = $("radians-status-line");
+  if (theta < 0.85) {
+    statusEl.textContent = `${theta.toFixed(2)} rad (${deg}°) — arc length is ${(theta * 100).toFixed(0)}% of one radius (r)`;
+  } else if (theta <= 1.15) {
+    statusEl.textContent = `1 radian ≈ 57.3° — the exact angle where arc length along the rim equals 1 radius (r)`;
+  } else if (Math.abs(theta - 2.0) < 0.12) {
+    statusEl.textContent = `2 rad ≈ 114.6° — two radius-lengths along the rim (where the first prime p = 2 lands next!)`;
+  } else if (Math.abs(theta - 3.0) < 0.09) {
+    statusEl.textContent = `3 rad ≈ 171.9° — three radius-lengths, just 0.14 rad (8.1°) shy of a half-circle`;
+  } else if (Math.abs(theta - Math.PI) < 0.08) {
+    statusEl.textContent = `π ≈ 3.1416 rad = 180° — it takes π radius-lengths to wrap halfway around ANY circle`;
+  } else if (theta >= 5.85 && theta < TWO_PI - 0.05) {
+    statusEl.textContent = `6 rad ≈ 343.8° — leaves a 0.283 rad (16.2°) gap that twists integer steps into spiral arms!`;
+  } else if (theta >= TWO_PI - 0.05) {
+    statusEl.textContent = `2π ≈ 6.283 rad = 360° — one full circle! Click Next → to plot primes at (r = p, θ = p rad)`;
+  } else {
+    statusEl.textContent = `${theta.toFixed(2)} rad (${deg}°) — ${theta.toFixed(2)} radius-lengths wrapped counterclockwise from 0 rad (+X)`;
+  }
+
+  statusSub.textContent = `What Is a Radian? · θ = ${theta.toFixed(2)} rad (${deg}°) · Arc Length = ${theta.toFixed(2)}·r`;
+}
+
+function clearRadiansMode() {
+  stopRadiansAnim();
+  state.radians.active = false;
+  $("exp-radians-controls").style.display = "none";
+  scene.setRadiansMode({ active: false });
+  updateRangeLabels();
+}
+
+function flyToBasics(durationMs = 800) {
+  const canvasRect = canvasContainer.getBoundingClientRect();
+  const W = Math.max(1, canvasRect.width);
+  const H = Math.max(1, canvasRect.height);
+
+  const topBar = document.querySelector(".top-bar");
+  const expCard = $("expedition-card");
+  const leftSb = $("sidebar-left");
+  const rightSb = $("sidebar-right");
+
+  const topPx = (topBar ? topBar.getBoundingClientRect().bottom : 56) + 10;
+  const bottomPx =
+    expCard && expCard.classList.contains("visible")
+      ? expCard.getBoundingClientRect().top - 10
+      : H - 72;
+  const leftPx =
+    leftSb && !leftSb.classList.contains("collapsed")
+      ? leftSb.getBoundingClientRect().right + 12
+      : 16;
+  const rightPx =
+    rightSb && !rightSb.classList.contains("collapsed")
+      ? rightSb.getBoundingClientRect().left - 12
+      : W - 16;
+
+  const availW = Math.max(220, rightPx - leftPx);
+  const availH = Math.max(180, bottomPx - topPx);
+  const cxPx = (leftPx + rightPx) * 0.5;
+  const cyPx = (topPx + bottomPx) * 0.5;
+
+  const ndcX = (cxPx / W) * 2 - 1;
+  const ndcY = 1 - (cyPx / H) * 2;
+
+  const tanHalfFov = Math.tan(((scene.camera.fov * Math.PI) / 180) * 0.5);
+  const R_FIT_H = 100; // Disk (80) + top/bottom radian labels
+  const R_FIT_W = 114; // Disk (80) + wider left/right radian labels ("0 rad (0°)", "3 rad (172°)")
+
+  const fracH = (availH * 0.92) / H;
+  const fracW = (availW * 0.92) / W;
+
+  const zForH = R_FIT_H / (tanHalfFov * Math.max(0.18, fracH));
+  const zForW = R_FIT_W / (tanHalfFov * (W / H) * Math.max(0.18, fracW));
+  const Z = Math.max(210, Math.min(680, Math.max(zForH, zForW)));
+
+  const worldHalfH = Z * tanHalfFov;
+  const worldHalfW = worldHalfH * (W / H);
+  const targetX = -ndcX * worldHalfW;
+  const targetY = -ndcY * worldHalfH;
+
+  scene.flyTo(
+    new THREE.Vector3(targetX, targetY, Z),
+    new THREE.Vector3(targetX, targetY, 0),
+    durationMs
+  );
+}
+
+function sliderToBasicsCount(v) {
+  if (v <= 350) {
+    return Math.max(1, Math.min(30, Math.round(1 + (v / 350) * 29)));
+  }
+  return Math.max(30, Math.min(1000, Math.round(30 * Math.pow(1000 / 30, (v - 350) / 650))));
+}
+
+function basicsCountToSlider(n) {
+  if (n <= 30) {
+    return Math.round(((n - 1) / 29) * 350);
+  }
+  return Math.round(350 + (Math.log(n / 30) / Math.log(1000 / 30)) * 650);
+}
+
+function stopBasicsAnim() {
+  if (state.basics.animRaf) {
+    cancelAnimationFrame(state.basics.animRaf);
+    state.basics.animRaf = 0;
+  }
+  const btn = $("basics-animate-btn");
+  if (btn) btn.textContent = "▶ Watch Spiral Form";
+}
+
+function easeInOutQuad(t) {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+function animateSingleBasicsSweep(targetIdx) {
+  stopBasicsAnim();
+  const duration = 900 + targetIdx * 170;
+  const startT = performance.now();
+  $("basics-animate-btn").textContent = "❚❚ Pause";
+
+  const step = (now) => {
+    const raw = Math.min(1, (now - startT) / duration);
+    const frac = easeInOutQuad(raw);
+    state.basics.intro = {
+      phase: "sweep",
+      droppedCount: targetIdx,
+      activeIdx: targetIdx,
+      sweepFrac: frac,
+    };
+    state.basics.primeCount = targetIdx + 1;
+    updateBasicsView(false, false);
+
+    if (raw >= 1) {
+      if (targetIdx === 5) {
+        state.basics.intro = null;
+        state.basics.primeCount = 6;
+      } else {
+        state.basics.intro = {
+          phase: "sweep",
+          droppedCount: targetIdx + 1,
+          activeIdx: -1,
+          sweepFrac: 1,
+        };
+        state.basics.primeCount = targetIdx + 1;
+      }
+      stopBasicsAnim();
+      updateBasicsView(true, true);
+      return;
+    }
+    state.basics.animRaf = requestAnimationFrame(step);
+  };
+  state.basics.animRaf = requestAnimationFrame(step);
+}
+
+function startBasicsGrowthTo500() {
+  stopBasicsAnim();
+  const targetCount = 500;
+  state.basics.intro = null;
+  $("basics-animate-btn").textContent = "❚❚ Pause";
+  let floatCount = state.basics.primeCount;
+  let lastShown = state.basics.primeCount;
+  let lastT = performance.now();
+
+  const step = (now) => {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    let rate;
+    if (floatCount < 12) {
+      rate = 0.95; // ~1.05s per prime for 17..37
+    } else if (floatCount < 25) {
+      const t = (floatCount - 12) / 13;
+      rate = 1.8 + t * 3.0;
+    } else if (floatCount < 70) {
+      const t = (floatCount - 25) / 45;
+      rate = 5.5 + t * 14.5;
+    } else {
+      rate = Math.max(22, floatCount * 0.62);
+    }
+
+    floatCount = Math.min(targetCount, floatCount + rate * dt);
+    const nextN = Math.max(1, Math.floor(floatCount));
+    if (nextN !== lastShown) {
+      lastShown = nextN;
+      state.basics.primeCount = nextN;
+      updateBasicsView(nextN <= 20, nextN <= 20);
+    }
+    if (floatCount >= targetCount) {
+      state.basics.primeCount = targetCount;
+      updateBasicsView(false, false);
+      stopBasicsAnim();
+      return;
+    }
+    state.basics.animRaf = requestAnimationFrame(step);
+  };
+  state.basics.animRaf = requestAnimationFrame(step);
+}
+
+function startBasicsChoreography({ continueTo500 = false } = {}) {
+  stopBasicsAnim();
+  $("basics-animate-btn").textContent = "❚❚ Pause";
+
+  // Stage 1: Build integers 1..13 along the 1D +X axis (~175ms each + 700ms pause)
+  // Stage 2: Sweep & drop primes 2, 3, 5, 7, 11, 13 one by one around the circle
+  const AXIS_STEP_MS = 175;
+  const AXIS_BUILD_END = 13 * AXIS_STEP_MS;
+  const AXIS_HOLD_END = AXIS_BUILD_END + 750;
+  const SWEEP_DURS = [950, 1100, 1300, 1480, 1680, 1850];
+  const LAND_PAUSE_MS = 380;
+
+  const sweepWindows = [];
+  let cursor = AXIS_HOLD_END;
+  for (let i = 0; i < 6; i++) {
+    sweepWindows.push({
+      idx: i,
+      start: cursor,
+      end: cursor + SWEEP_DURS[i],
+      pauseEnd: cursor + SWEEP_DURS[i] + LAND_PAUSE_MS,
+    });
+    cursor += SWEEP_DURS[i] + LAND_PAUSE_MS;
+  }
+
+  let lastAxisInt = 0;
+  let lastDroppedSound = -1;
+  const startT = performance.now();
+
+  const step = (now) => {
+    const elapsed = now - startT;
+
+    if (elapsed < AXIS_HOLD_END) {
+      const maxInt = Math.max(1, Math.min(13, 1 + Math.floor(elapsed / AXIS_STEP_MS)));
+      if (maxInt !== lastAxisInt) {
+        lastAxisInt = maxInt;
+        state.basics.intro = { phase: "axis", maxInt };
+        updateBasicsView(false, false);
+      }
+      state.basics.animRaf = requestAnimationFrame(step);
+      return;
+    }
+
+    for (const w of sweepWindows) {
+      if (elapsed < w.end) {
+        const frac = easeInOutQuad((elapsed - w.start) / (w.end - w.start));
+        state.basics.intro = {
+          phase: "sweep",
+          droppedCount: w.idx,
+          activeIdx: w.idx,
+          sweepFrac: frac,
+        };
+        state.basics.primeCount = w.idx + 1;
+        updateBasicsView(false, false);
+        state.basics.animRaf = requestAnimationFrame(step);
+        return;
+      }
+      if (elapsed < w.pauseEnd) {
+        const newlyLanded = lastDroppedSound < w.idx;
+        if (newlyLanded) lastDroppedSound = w.idx;
+        state.basics.intro = {
+          phase: "sweep",
+          droppedCount: w.idx + 1,
+          activeIdx: -1,
+          sweepFrac: 1,
+        };
+        state.basics.primeCount = w.idx + 1;
+        updateBasicsView(newlyLanded, newlyLanded);
+        state.basics.animRaf = requestAnimationFrame(step);
+        return;
+      }
+    }
+
+    // All 6 primes dropped! Settle onto First 6 or continue growing to 500
+    state.basics.intro = null;
+    state.basics.primeCount = 6;
+    updateBasicsView(true, false);
+    if (continueTo500) {
+      startBasicsGrowthTo500();
+    } else {
+      stopBasicsAnim();
+    }
+  };
+
+  state.basics.animRaf = requestAnimationFrame(step);
+}
+
+function updateBasicsView(inspectLatest = false, playAudio = true) {
+  const { active, primeCount, showComposites, showGuides, intro } = state.basics;
+  scene.setBasicsMode({ active, primeCount, showComposites, showGuides, intro });
+
+  const isAxis = Boolean(intro && intro.phase === "axis");
+  const isSweep = Boolean(intro && intro.phase === "sweep");
+  const idx = Math.max(0, primeCount - 1);
+  const p = dataset.primes[idx];
+  const turns = (p / (Math.PI * 2)).toFixed(2);
+  const deg = (((p % (Math.PI * 2)) * 180) / Math.PI).toFixed(1);
+  const pct = ((primeCount / p) * 100).toFixed(1);
+
+  $("basics-1d-btn").classList.toggle("active", isAxis);
+  $("basics-1d-btn").classList.toggle("primary", isAxis);
+
+  $("basics-toggle-comp").classList.toggle("active", showComposites);
+  $("basics-toggle-comp").classList.toggle("primary", showComposites);
+  $("basics-toggle-guides").classList.toggle("active", showGuides);
+  $("basics-toggle-guides").classList.toggle("primary", showGuides);
+
+  document.querySelectorAll("#exp-basics-controls [data-basics-n]").forEach((btn) => {
+    const on = !intro && Number(btn.dataset.basicsN) === primeCount;
+    btn.classList.toggle("active", on);
+    btn.classList.toggle("primary", on);
+  });
+
+  const statusEl = $("basics-status-line");
+
+  if (isAxis) {
+    const maxInt = intro.maxInt ?? 13;
+    const primesOnAxis = [2, 3, 5, 7, 11, 13].filter((v) => v <= maxInt).length;
+    $("basics-count-slider").value = 0;
+    $("basics-count-label").textContent = `1D Axis (1..${maxInt}, ${primesOnAxis} primes)`;
+    $("basics-step-prev").disabled = true;
+    $("basics-step-next").disabled = false;
+    statusEl.textContent = `1D axis: primes (2, 3, 5, 7, 11, 13) glow gold · composites marked with red × — sweep next!`;
+    statusSub.textContent = `Spiral Basics · 1D Number Line (1..${maxInt}) · Red × = composites`;
+    return;
+  }
+
+  if (isSweep) {
+    const FIRST_SIX = [2, 3, 5, 7, 11, 13];
+    const activeIdx = intro.activeIdx ?? -1;
+    const dropped = intro.droppedCount ?? 0;
+    $("basics-count-slider").value = basicsCountToSlider(Math.max(1, dropped));
+    $("basics-step-prev").disabled = false;
+    $("basics-step-next").disabled = false;
+
+    if (activeIdx >= 0) {
+      const sp = FIRST_SIX[activeIdx];
+      const curA = (intro.sweepFrac || 0) * sp;
+      $("basics-count-label").textContent = `Sweeping p${activeIdx + 1} = ${sp} (${curA.toFixed(1)} rad)`;
+      statusEl.textContent = `Sweeping p${activeIdx + 1} = ${sp} along circle r = ${sp} to θ = ${sp} rad (${(sp / (Math.PI * 2)).toFixed(2)} turns) · red × = composites`;
+      statusSub.textContent = `Spiral Basics · Sweeping p = ${sp} to ${sp} rad (${curA.toFixed(1)} / ${sp} rad)`;
+    } else {
+      const lp = FIRST_SIX[Math.max(0, dropped - 1)];
+      $("basics-count-label").textContent = `${dropped} of 6 dropped (p${dropped} = ${lp})`;
+      statusEl.textContent = `Dropped p${dropped} = ${lp} at (r = ${lp}, θ = ${lp} rad) · ${6 - dropped} left on 1D axis · red × = composites`;
+      statusSub.textContent = `Spiral Basics · Dropped ${dropped} / 6 primes · p = ${lp} at ${lp} rad`;
+    }
+
+    if (inspectLatest && dropped > 0) {
+      const dIdx = dropped - 1;
+      state.pinnedIndex = dIdx;
+      scene.setSelectedIndex(dIdx);
+      renderInspector(dIdx);
+      if (playAudio) {
+        sonifier.playPrime(dataset.primes[dIdx], dataset.gapAfter[dIdx], true);
+      }
+    }
+    return;
+  }
+
+  $("basics-count-slider").value = basicsCountToSlider(primeCount);
+  $("basics-count-label").textContent =
+    `${primeCount.toLocaleString()} ${primeCount === 1 ? "prime" : "primes"} (p${primeCount} = ${p.toLocaleString()})`;
+
+  $("basics-step-prev").disabled = false;
+  $("basics-step-next").disabled = primeCount >= 1000;
+
+  if (primeCount === 1) {
+    statusEl.textContent = `p1 = 2 → Polar (r = 2, θ = 2 rad = 114.6°): distance 2 from (0,0), angle 2 rad CCW`;
+  } else if (primeCount <= 6) {
+    statusEl.textContent = `p${primeCount} = ${p} → r = ${p}, θ = ${p} rad (${turns} turns, ${deg}°) · +1 turns 57.3°; composites = red ×`;
+  } else if (primeCount <= 18) {
+    statusEl.textContent = `p${primeCount} = ${p} → r = ${p}, θ = ${p} rad (${turns} turns, ${deg}°) · 6 rad ≈ 344° forms 6 loose arms`;
+  } else if (primeCount <= 45) {
+    statusEl.textContent = `p${primeCount} = ${p} · ${primeCount}/${p} prime (${pct}%) · Even & ÷3 red × lanes empty as 44 ≈ 7×2π aligns`;
+  } else if (primeCount <= 180) {
+    statusEl.textContent = `p${primeCount} = ${p} · ${primeCount}/${p} prime (${pct}%) · 44/7 ≈ 2π locks in: 20 prime arms curving CCW`;
+  } else {
+    statusEl.textContent = `p${primeCount} = ${p.toLocaleString()} · ${primeCount.toLocaleString()} primes (${pct}%) · 20 prime arms clear — Next → for 100k`;
+  }
+
+  statusSub.textContent = `Spiral Basics · First ${primeCount.toLocaleString()} ${primeCount === 1 ? "prime" : "primes"} (p = ${p.toLocaleString()}) · Polar (r = p, θ = p rad)`;
+
+  if (inspectLatest) {
+    state.pinnedIndex = idx;
+    scene.setSelectedIndex(idx);
+    renderInspector(idx);
+    if (playAudio) {
+      sonifier.playPrime(p, dataset.gapAfter[idx], true);
+    }
+  }
+}
+
+function clearBasicsMode() {
+  stopBasicsAnim();
+  state.basics.active = false;
+  state.basics.intro = null;
+  $("exp-basics-controls").style.display = "none";
+  scene.setBasicsMode({ active: false });
+  updateRangeLabels();
 }
 
 function updateVoidOverlay() {
@@ -1584,6 +2279,8 @@ function closeExpedition() {
   state.activeExpedition = -1;
   $("expedition-card").classList.remove("visible");
   $("btn-expeditions").classList.remove("active");
+  if (state.radians.active) clearRadiansMode();
+  if (state.basics.active) clearBasicsMode();
   if (state.voids.active) clearVoidMode();
   if (state.drift.active) clearDriftMode(true);
   if (state.deepScale.active) clearDeepScaleMode();

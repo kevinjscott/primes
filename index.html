@@ -343,7 +343,60 @@
         </div>
         <div class="expedition-body" id="exp-body"></div>
 
-        <!-- Expedition 3: Dark Voids X-Ray Ghost Controls -->
+        <!-- Expedition 1: What Is a Radian? Controls -->
+        <div id="exp-radians-controls" class="drift-controls" style="display:none;">
+          <div class="drift-row">
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+              <span style="font-size:10.5px;color:var(--text-dim);font-weight:600;text-transform:uppercase;">Angle:</span>
+              <button class="btn btn-sm active primary" data-rad="1">1 rad (57°)</button>
+              <button class="btn btn-sm" data-rad="2">2 rad</button>
+              <button class="btn btn-sm" data-rad="3">3 rad</button>
+              <button class="btn btn-sm" data-rad="3.14159265">π (180°)</button>
+              <button class="btn btn-sm" data-rad="6">6 rad (344°)</button>
+              <button class="btn btn-sm" data-rad="6.28318531">2π (360°)</button>
+            </div>
+            <button id="radians-animate-btn" class="btn btn-sm gold" style="min-width:144px;">▶ Wrap Around Circle</button>
+          </div>
+          <div class="drift-row" style="gap:8px;">
+            <span style="font-size:11px;color:var(--text-dim);white-space:nowrap;min-width:196px;display:inline-block;font-variant-numeric:tabular-nums;">Angle <strong id="radians-angle-label" style="color:#fde047;font-family:var(--mono);">1.00 rad (57.3°)</strong></span>
+            <input id="radians-slider" type="range" min="0.05" max="6.2832" step="0.01" value="1.00" style="flex:1;" />
+            <span id="radians-arc-label" style="font-family:var(--mono);font-size:11px;color:#38bdf8;white-space:nowrap;min-width:104px;text-align:right;font-variant-numeric:tabular-nums;">Arc = 1.00·r</span>
+          </div>
+          <div id="radians-status-line" style="font-family:var(--mono);font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;">
+            1 radian ≈ 57.3° — the exact angle where arc length along the rim equals 1 radius (r)
+          </div>
+        </div>
+
+        <!-- Expedition 2: Spiral Basics & Polar Coordinate System Controls -->
+        <div id="exp-basics-controls" class="drift-controls" style="display:none;">
+          <div class="drift-row">
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+              <span style="font-size:10.5px;color:var(--text-dim);font-weight:600;text-transform:uppercase;">Primes:</span>
+              <button id="basics-step-prev" class="btn btn-sm" title="Step back 1 prime">−1</button>
+              <button id="basics-step-next" class="btn btn-sm primary" title="Sweep & drop next prime">+1 Prime</button>
+              <button id="basics-1d-btn" class="btn btn-sm" title="Line up 1..13 on the 1D +X axis">1D Line</button>
+              <button class="btn btn-sm active primary" data-basics-n="6">First 6</button>
+              <button class="btn btn-sm" data-basics-n="15">15</button>
+              <button class="btn btn-sm" data-basics-n="50">50</button>
+              <button class="btn btn-sm" data-basics-n="250">250</button>
+              <button class="btn btn-sm" data-basics-n="1000">1,000</button>
+            </div>
+            <button id="basics-animate-btn" class="btn btn-sm gold" style="min-width:136px;">▶ Watch Spiral Form</button>
+          </div>
+          <div class="drift-row" style="gap:8px;">
+            <span style="font-size:11px;color:var(--text-dim);white-space:nowrap;min-width:248px;display:inline-block;font-variant-numeric:tabular-nums;">Count <strong id="basics-count-label" style="color:#fde047;font-family:var(--mono);">6 primes (p6 = 13)</strong></span>
+            <input id="basics-count-slider" type="range" min="0" max="1000" step="1" value="60" style="flex:1;" />
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button id="basics-toggle-comp" class="btn btn-sm active primary" title="Show or hide composite red × marks">Composites ×</button>
+              <button id="basics-toggle-guides" class="btn btn-sm active primary" title="Show or hide (r, θ) vector, angle arc, and spiral curve">(r, θ) Guides</button>
+            </div>
+          </div>
+          <div id="basics-status-line" style="font-family:var(--mono);font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;">
+            p6 = 13 → r = 13, θ = 13 rad (2.07 turns, 24.8°) · +1 turns 57.3°; composites = red ×
+          </div>
+        </div>
+
+        <!-- Expedition 4: Dark Voids X-Ray Ghost Controls -->
         <div id="exp-void-controls" class="drift-controls" style="display:none;">
           <div class="drift-row">
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
@@ -410,7 +463,7 @@
           <span class="expedition-tag" id="exp-tag"></span>
           <div class="expedition-nav">
             <button id="exp-prev" class="btn btn-sm exp-nav-btn">← Prev</button>
-            <span id="exp-counter" class="exp-counter">1 / 12</span>
+            <span id="exp-counter" class="exp-counter">1 / 14</span>
             <button id="exp-next" class="btn btn-sm primary exp-nav-btn exp-next-pulse">Next →</button>
             <button id="exp-close" class="btn btn-sm exp-close-btn" title="Close Expedition">✕</button>
           </div>

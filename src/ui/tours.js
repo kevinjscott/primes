@@ -1,7 +1,55 @@
 export const EXPEDITIONS = [
   {
+    id: "radians-intro",
+    title: "1. What Is a Radian?",
+    short: "Radians",
+    tag: "Start Here · Arc Length = θ · r",
+    radiansMode: true,
+    summary:
+      "Before plotting prime spirals, meet the radian: take a circle's radius r and wrap that exact length along the rim — the angle it sweeps is 1 radian (≈ 57.3°). A full circle holds 2π ≈ 6.283 radians, so 6 whole steps fall 0.283 rad short — the tiny gap that creates every spiral arm you are about to see!",
+    config: {
+      spiralMode: "polar",
+      elevationMode: "flat",
+      elevationScale: 1.0,
+      colorMode: "modulus",
+      modulus: 44,
+      familyId: "all",
+      polyId: "none",
+      visibleCount: 100_000,
+      pointSize: 2.25,
+      glowMode: true,
+      autoRotate: false,
+      cameraPos: [0, -24, 290],
+      cameraTarget: [0, -24, 0],
+    },
+  },
+  {
+    id: "spiral-basics",
+    title: "2. Spiral Basics: 1D Number Line → Prime Spiral",
+    short: "Basics",
+    tag: "Sweep & Drop · (r = p, θ = p rad)",
+    basicsMode: true,
+    summary:
+      "Line up the first integers on a 1D axis — primes in gold, composites crossed out with red × marks — then sweep each number counterclockwise by p radians to drop it onto the spiral! Step +1 Prime to drop one at a time, click 1D Line to reset, or press ▶ Watch Spiral Form to grow to 500 primes.",
+    config: {
+      spiralMode: "polar",
+      elevationMode: "flat",
+      elevationScale: 1.0,
+      colorMode: "modulus",
+      modulus: 44,
+      familyId: "all",
+      polyId: "none",
+      visibleCount: 100_000,
+      pointSize: 2.25,
+      glowMode: true,
+      autoRotate: false,
+      cameraPos: [0, -24, 290],
+      cameraTarget: [0, -24, 0],
+    },
+  },
+  {
     id: "polar-710",
-    title: "1. The 710-Ray Prime Galaxy",
+    title: "3. The 710-Ray Prime Galaxy",
     short: "710 Rays",
     tag: "Dirichlet & 710 / 113 ≈ 2π",
     summary:
@@ -24,7 +72,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "polar-44-arms",
-    title: "2. The 20 Spiraling Arms (44 / 7 ≈ 2π)",
+    title: "4. The 20 Spiraling Arms (44 / 7 ≈ 2π)",
     short: "44 Arms",
     tag: "Continued Fractions of 2π",
     summary:
@@ -47,7 +95,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "dark-voids",
-    title: "3. The Dark Voids: Shadows of Composite Factors",
+    title: "5. The Dark Voids: Shadows of Composite Factors",
     short: "Dark Voids",
     tag: "430 Empty Spokes (710 = 2 × 5 × 71)",
     voidMode: true,
@@ -71,7 +119,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "pi-irrational-drift",
-    title: "4. Why the 710 Rays Curve: π's Irrational Drift",
+    title: "6. Why the 710 Rays Curve: π's Irrational Drift",
     short: "π Drift",
     tag: "710 − 113·2π = +0.0000603 rad",
     driftMode: true,
@@ -95,7 +143,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "deep-scale-40m",
-    title: "5. Zooming Out to 40 Million: The Infinite 2π Staircase",
+    title: "7. Zooming Out to 40 Million: The Infinite 2π Staircase",
     short: "40M Zoom",
     tag: "44/7 CCW → 333/53 CW → 710/113 CCW → 103,993/16,551 CW",
     deepScaleMode: true,
@@ -119,7 +167,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "sacks-euler",
-    title: "6. Euler's Prime Factory on the Sacks Spiral",
+    title: "8. Euler's Prime Factory on the Sacks Spiral",
     short: "Sacks",
     tag: "Quadratic Polynomials",
     summary:
@@ -142,7 +190,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "ulam-diagonals",
-    title: "7. Ulam's Mysterious Diagonals (1963)",
+    title: "9. Ulam's Mysterious Diagonals (1963)",
     short: "Ulam",
     tag: "Hardy-Littlewood Conjecture F",
     summary:
@@ -165,7 +213,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "hex-6k",
-    title: "8. Hexagonal 6k ± 1 Crystalline Symmetry",
+    title: "10. Hexagonal 6k ± 1 Crystalline Symmetry",
     short: "Hex 6k±1",
     tag: "Modular Arithmetic",
     summary:
@@ -188,7 +236,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "gap-peaks-3d",
-    title: "9. Prime Deserts & Twin Valleys in 3D",
+    title: "11. Prime Deserts & Twin Valleys in 3D",
     short: "3D Gaps",
     tag: "Prime Gaps & Cramér's Model",
     summary:
@@ -211,7 +259,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "chebyshev-fermat",
-    title: "10. Chebyshev's Bias & Fermat's Two Squares",
+    title: "12. Chebyshev's Bias & Fermat's Two Squares",
     short: "Mod 4",
     tag: "p mod 4 & Gaussian Primes",
     summary:
@@ -234,7 +282,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "pnt-riemann-3d",
-    title: "11. The Prime Number Theorem Landscape",
+    title: "13. The Prime Number Theorem Landscape",
     short: "Li(x) 3D",
     tag: "Li(x) − π(x) & Rare Prime Jewels",
     summary:
@@ -257,7 +305,7 @@ export const EXPEDITIONS = [
   },
   {
     id: "prime-oracle",
-    title: "12. Can Spirals Predict the Next Prime?",
+    title: "14. Can Spirals Predict the Next Prime?",
     short: "Predict",
     tag: "Prime Oracle & Sieve Geometry",
     predictMode: true,
@@ -283,57 +331,69 @@ export const EXPEDITIONS = [
 
 export const CONCEPTS_GUIDE = [
   {
+    title: "What Is a Radian? (Arc = θ · r)",
+    badge: "1 rad ≈ 57.3°",
+    tourIndex: 0,
+    body: "A radian is the angle swept when you wrap one radius length r along a circle's edge. Half a circle is π ≈ 3.1416 rad (180°), and a full circle is 2π ≈ 6.283 rad (360°) — leaving a tiny 0.283 rad gap after 6 whole steps.",
+  },
+  {
+    title: "Polar Coordinate Basics (r = p, θ = p rad)",
+    badge: "First Primes",
+    tourIndex: 1,
+    body: "Each prime p is plotted at radius r = p and angle θ = p radians (1 rad ≈ 57.3°). Because 6 rad ≈ 343.8° is just shy of a full 2π circle, small integers form 6 winding arms — and by p ≈ 50, the sharper approximation 44 ≈ 7 × 2π locks primes into 20 luminous arms.",
+  },
+  {
     title: "The Dark Voids (Composite Shadows)",
     badge: "430 Empty Spokes",
-    tourIndex: 2,
+    tourIndex: 4,
     body: "On the 710-ray Polar galaxy, 430 of 710 spokes (60.6%) stay completely dark because 710 = 2 × 5 × 71. Even spokes (÷2), odd ÷5 spokes, and 4 rare ÷71 spokes carve dramatic black canyons wherever dead residues sit side by side.",
   },
   {
     title: "Why the 710 Rays Curve (Irrational π)",
     badge: "+6.32° CCW",
-    tourIndex: 3,
+    tourIndex: 5,
     body: "Because 113 × 2π = 709.9999397…, stepping by +710 overshoots by +0.0000603 rad every step. Across 1.3M primes that accumulates to +6.32° counterclockwise, bending every ray into an Archimedean spiral whose deflection grows ∝ r².",
   },
   {
     title: "Infinite 2π Continued-Fraction Staircase",
     badge: "Up to 40M+",
-    tourIndex: 4,
+    tourIndex: 6,
     body: "2π = [6; 3, 1, 1, 7, 2, 146, 3, …] yields alternating CCW/CW convergents: 44/7 (CCW), 333/53 (CW), 710/113 (CCW), and 103,993/16,551 (CW — straight into the billions!). Every straight ray eventually curls into a pinwheel as you zoom out.",
   },
   {
     title: "Can Spirals Predict the Next Prime?",
     badge: "Prime Oracle",
-    tourIndex: 11,
+    tourIndex: 13,
     body: "No spiral gives a deterministic formula for p_{n+1}. However, modular geometry eliminates up to 79% of forbidden integers immediately, PNT hazard + last-digit bias rank the nearest survivors, and Ulam/Sacks diagonals reveal 5× denser highways — putting the next prime in the Top 3 over 72% of the time.",
   },
   {
     title: "Dirichlet's Theorem on Progressions",
     badge: "Modulus m",
-    tourIndex: 0,
+    tourIndex: 2,
     body: "For any modulus m, primes can only occur in residue classes a (mod m) with gcd(a, m) = 1 — there are φ(m) such channels (Euler's totient). Dirichlet proved every valid channel gets infinitely many primes in equal asymptotic proportion.",
   },
   {
     title: "Ulam & Sacks Quadratic Curves",
     badge: "n² + n + 41",
-    tourIndex: 5,
+    tourIndex: 7,
     body: "Squares grow quadratically, so one full revolution of Ulam or Sacks shifts n by +1. Thus any quadratic an² + bn + c traces a clean line (Ulam) or parabola (Sacks). Euler's n² + n + 41 hits 40 primes in a row because −163 is the largest Heegner number!",
   },
   {
     title: "Prime Gaps & Jumping Champions",
     badge: "Gaps 6k",
-    tourIndex: 8,
+    tourIndex: 10,
     body: "By the Prime Number Theorem, the average gap near p is ln(p) (~14.1 near p₁₀₀,₀₀₀). Yet gaps of 6, 12, 18, 24 occur far more frequently than neighboring even gaps because 6 = 2 × 3 avoids both divisors simultaneously.",
   },
   {
     title: "Chebyshev's Bias & Fermat's Two Squares",
     badge: "p = a² + b²",
-    tourIndex: 9,
+    tourIndex: 11,
     body: "An odd prime p splits uniquely as a² + b² iff p ≡ 1 (mod 4). Even though Dirichlet guarantees a 50/50 asymptotic split between 1 and 3 (mod 4), Chebyshev noticed 3 mod 4 leads ~99.59% of the time.",
   },
   {
     title: "Prime Number Theorem & Li(x)",
     badge: "Riemann Zeta",
-    tourIndex: 10,
+    tourIndex: 12,
     body: "The count of primes up to x is approximated by x / ln(x), and far more accurately by Li(x) = ∫ dt / ln(t). The tiny residual Li(x) − π(x) is controlled by the non-trivial zeros of the Riemann zeta function.",
   },
 ];

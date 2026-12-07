@@ -331,3 +331,101 @@ export const VOID_GHOST_FRAGMENT_SHADER = /* glsl */ `
     gl_FragColor = vec4(vColor, disc * vAlpha);
   }
 `;
+
+// Spiral Basics Coordinate-System Explorer Shader (composites, primes, active spotlight, origin)
+export const BASICS_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aKind;
+
+  uniform float uPixelRatio;
+  uniform float uTime;
+
+  varying vec3 vColor;
+  varying float vKind;
+  varying float vPointSize;
+
+  void main() {
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+
+    float dist = max(1.0, -mvPosition.z);
+    float zoomScale = pow(245.0 / dist, 0.55);
+    float pulse = 1.0;
+    if (aKind >= 1.5 && aKind < 2.5) {
+      pulse = 1.0 + 0.12 * sin(uTime * 5.0);
+    }
+
+    float px = clamp(aSize * zoomScale * uPixelRatio * pulse, 2.0 * uPixelRatio, 36.0 * uPixelRatio);
+    gl_PointSize = px;
+    vPointSize = px;
+    vColor = aColor;
+    vKind = aKind;
+  }
+`;
+
+export const BASICS_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  varying float vKind;
+  varying float vPointSize;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    float aa = clamp(1.3 / max(vPointSize, 2.5), 0.02, 0.14);
+
+    // Kind 0: Composite integer — crisp crimson red X mark (matching Prime Oracle)
+    if (vKind < 0.5) {
+      if (vPointSize > 5.5) {
+        float diag1 = abs(uv.x - uv.y);
+        float diag2 = abs(uv.x + uv.y);
+        float arm = min(diag1, diag2);
+        float halfW = vPointSize > 11.0 ? 0.058 : 0.082;
+        float mask = (1.0 - smoothstep(halfW, halfW + 0.042, arm)) * (1.0 - smoothstep(0.28, 0.37, d));
+        if (mask < 0.04) discard;
+        float alpha = vPointSize > 11.0 ? 0.88 : 0.64;
+        gl_FragColor = vec4(vColor, mask * alpha);
+      } else {
+        float disc = 1.0 - smoothstep(0.36 - aa, 0.36 + aa, d);
+        gl_FragColor = vec4(vColor, disc * 0.40);
+      }
+      return;
+    }
+
+    // Kind 1: Prime star — bright vector-crisp disc + luminous core + subtle halo
+    if (vKind < 1.5) {
+      float disc = 1.0 - smoothstep(0.34 - aa, 0.34 + aa, d);
+      float core = 1.0 - smoothstep(0.0, 0.20, d);
+      float halo = exp(-d * d * 18.0) * 0.42;
+      float alpha = clamp(disc * 0.96 + halo, 0.0, 1.0);
+      vec3 col = mix(vColor, vec3(1.0, 0.99, 0.92), core * 0.55);
+      gl_FragColor = vec4(col, alpha);
+      return;
+    }
+
+    // Kind 2: Latest spotlight prime — pulsing radiant star + crisp outer target ring
+    if (vKind < 2.5) {
+      float core = 1.0 - smoothstep(0.20 - aa, 0.20 + aa, d);
+      float ring = smoothstep(0.35 - aa, 0.35 + aa, d) * (1.0 - smoothstep(0.43 - aa, 0.43 + aa, d));
+      float halo = exp(-d * d * 12.0) * 0.58;
+      float alpha = clamp(core + ring * 0.95 + halo, 0.0, 1.0);
+      vec3 col = mix(vColor, vec3(1.0, 1.0, 0.95), core * 0.78 + ring * 0.35);
+      gl_FragColor = vec4(col, alpha);
+      return;
+    }
+
+    // Kind 3: Origin (0,0) marker — crisp cyan dot
+    if (vKind < 3.5) {
+      float disc = 1.0 - smoothstep(0.36 - aa, 0.36 + aa, d);
+      gl_FragColor = vec4(vColor, disc * 0.95);
+      return;
+    }
+
+    // Kind 4: Lift-off ghost ring on the 1D axis
+    float outer = 1.0 - smoothstep(0.38 - aa, 0.38 + aa, d);
+    float inner = 1.0 - smoothstep(0.23 - aa, 0.23 + aa, d);
+    gl_FragColor = vec4(vColor, max(0.0, outer - inner) * 0.55);
+  }
+`;

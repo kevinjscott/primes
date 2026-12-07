@@ -7,6 +7,8 @@ import {
 } from "../math/spirals.js";
 import { getDeepScaleDataset, getVoidGhostDataset } from "../math/deepScale.js";
 import {
+  BASICS_FRAGMENT_SHADER,
+  BASICS_VERTEX_SHADER,
   DEEP_SCALE_VERTEX_SHADER,
   FORECAST_FRAGMENT_SHADER,
   FORECAST_VERTEX_SHADER,
@@ -63,6 +65,8 @@ export class PrimeScene {
     this._initPolyOverlay();
     this._initForecastOverlay();
     this._initDriftOverlay();
+    this._initBasicsOverlay();
+    this._initRadiansOverlay();
     this._bindEvents();
     this._startLoop();
   }
@@ -701,6 +705,1321 @@ export class PrimeScene {
     this.points.visible = false;
   }
 
+  _initBasicsOverlay() {
+    this.basicsGroup = new THREE.Group();
+    this.basicsGroup.visible = false;
+    this.basicsActive = false;
+    this.basicsPrimePositions = null;
+    this.basicsPrimeCount = 0;
+    this.basicsPointsMat = null;
+    this._labelTexCache = new Map();
+    this._savedGuidesVisible = true;
+    this.scene.add(this.basicsGroup);
+  }
+
+  _makeTextSprite(
+    text,
+    {
+      color = "#e2e8f0",
+      bg = null,
+      border = null,
+      fontSize = 30,
+      worldHeight = 4.6,
+      bold = true,
+    } = {}
+  ) {
+    const key = `${text}|${color}|${bg || ""}|${border || ""}|${fontSize}|${bold ? 1 : 0}`;
+    let entry = this._labelTexCache.get(key);
+    if (!entry) {
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      const font = `${bold ? "700" : "500"} ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+      ctx.font = font;
+      const metrics = ctx.measureText(text);
+      const padX = bg ? Math.round(fontSize * 0.45) : Math.round(fontSize * 0.18);
+      const padY = bg ? Math.round(fontSize * 0.28) : Math.round(fontSize * 0.16);
+      const w = Math.ceil(metrics.width + padX * 2);
+      const h = Math.ceil(fontSize * 1.24 + padY * 2);
+      canvas.width = Math.max(4, w);
+      canvas.height = Math.max(4, h);
+
+      ctx.font = font;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      if (bg) {
+        const r = Math.min(h * 0.42, 12);
+        ctx.beginPath();
+        ctx.roundRect(1.5, 1.5, w - 3, h - 3, r);
+        ctx.fillStyle = bg;
+        ctx.fill();
+        if (border) {
+          ctx.strokeStyle = border;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      } else {
+        ctx.shadowColor = "rgba(3, 7, 18, 0.92)";
+        ctx.shadowBlur = 7;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1;
+      }
+
+      ctx.fillStyle = color;
+      ctx.fillText(text, w / 2, h / 2 + 1);
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.minFilter = THREE.LinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = false;
+      entry = { texture, aspect: w / h };
+      this._labelTexCache.set(key, entry);
+    }
+
+    const mat = new THREE.SpriteMaterial({
+      map: entry.texture,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(worldHeight * entry.aspect, worldHeight, 1);
+    return sprite;
+  }
+
+  // Spiral Basics Coordinate-System Explorer: 1D number line -> sweep & drop first 6 primes -> full spiral
+  setBasicsMode({
+    active = false,
+    primeCount = 6,
+    showComposites = true,
+    showGuides = true,
+    intro = null,
+  } = {}) {
+    if (!active) {
+      if (this.basicsActive) {
+        this.basicsActive = false;
+        this.basicsGroup.visible = false;
+        this.basicsPrimePositions = null;
+        this.basicsPrimeCount = 0;
+        this.basicsPointsMat = null;
+        if (!this.radiansActive && (!this.deepScalePoints || !this.deepScalePoints.visible)) {
+          this.points.visible = true;
+        }
+        if (!this.radiansActive) {
+          this.guideGroup.visible = this._savedGuidesVisible;
+        }
+      }
+      return;
+    }
+
+    if (!this.basicsActive) {
+      this._savedGuidesVisible = this.guideGroup.visible;
+    }
+    this.basicsActive = true;
+    this.points.visible = false;
+    this.guideGroup.visible = false;
+
+    // Dispose transient geometries & materials (cached label textures stay alive)
+    while (this.basicsGroup.children.length > 0) {
+      const child = this.basicsGroup.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+    }
+    this.basicsPointsMat = null;
+
+    const isIntro = Boolean(intro && (intro.phase === "axis" || intro.phase === "sweep"));
+    const count = Math.max(1, Math.min(1000, Math.round(primeCount)));
+    const { primes, isComposite } = this.dataset;
+    const lastPrime = isIntro ? 13 : primes[count - 1];
+    // Lock initial coordinate scale at maxCoord=14 while working with the first 6 primes (2..13)
+    const maxCoord = lastPrime <= 13 ? 14 : Math.ceil(lastPrime * 1.08);
+    const R_DISK = 80;
+    const TWO_PI = Math.PI * 2;
+    const toR = (val) => (val / maxCoord) * R_DISK;
+
+    // 1. Concentric Distance Rings (r = const) + Numeric Scale along +X Polar Axis
+    let ringStep = 2;
+    if (maxCoord > 3600) ringStep = 1000;
+    else if (maxCoord > 1800) ringStep = 500;
+    else if (maxCoord > 700) ringStep = 250;
+    else if (maxCoord > 350) ringStep = 100;
+    else if (maxCoord > 160) ringStep = 50;
+    else if (maxCoord > 70) ringStep = 25;
+    else if (maxCoord > 35) ringStep = 10;
+    else if (maxCoord > 16) ringStep = 5;
+
+    const ringMat = new THREE.LineBasicMaterial({
+      color: 0x264068,
+      transparent: true,
+      opacity: isIntro && intro.phase === "axis" ? 0.34 : 0.54,
+      depthWrite: false,
+    });
+    const segs = 128;
+    for (let rVal = ringStep; rVal < maxCoord; rVal += ringStep) {
+      const rad = toR(rVal);
+      if (rad > R_DISK - 1.5) break;
+      const pts = [];
+      for (let s = 0; s <= segs; s++) {
+        const a = (s / segs) * TWO_PI;
+        pts.push(new THREE.Vector3(Math.cos(a) * rad, Math.sin(a) * rad, -0.06));
+      }
+      this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ringMat.clone()));
+
+      // Crisp distance tick label below the +X polar axis (hidden during 1D axis/sweep so 1..13 axis labels stay clean)
+      if (!isIntro && rad >= 7.5 && rad <= R_DISK - 4) {
+        const lbl = this._makeTextSprite(rVal.toLocaleString(), {
+          color: "#93c5fd",
+          fontSize: 38,
+          worldHeight: 5.0,
+          bold: true,
+        });
+        lbl.position.set(rad, -4.6, 0.1);
+        this.basicsGroup.add(lbl);
+      }
+    }
+    ringMat.dispose();
+
+    // Outer Protractor Rim Circle
+    {
+      const rimPts = [];
+      for (let s = 0; s <= segs; s++) {
+        const a = (s / segs) * TWO_PI;
+        rimPts.push(new THREE.Vector3(Math.cos(a) * R_DISK, Math.sin(a) * R_DISK, -0.05));
+      }
+      const rimMat = new THREE.LineBasicMaterial({
+        color: 0x456b9c,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rimPts), rimMat));
+    }
+
+    // 2. Polar Axes & 1..6 Radian Spoke Lines + Rim Angle Labels
+    // Subtle Cartesian crosshairs (-X, +Y, -Y)
+    {
+      const crossMat = new THREE.LineBasicMaterial({
+        color: 0x1d3152,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      });
+      const crossVerts = [
+        -R_DISK, 0, -0.06, 0, 0, -0.06,
+        0, -R_DISK, -0.06, 0, R_DISK, -0.06,
+      ];
+      const crossGeom = new THREE.BufferGeometry();
+      crossGeom.setAttribute("position", new THREE.Float32BufferAttribute(crossVerts, 3));
+      this.basicsGroup.add(new THREE.LineSegments(crossGeom, crossMat));
+    }
+
+    // Bright +X Polar Axis (θ = 0 rad) + Arrowhead
+    {
+      const axisMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+      });
+      const axPts = [
+        new THREE.Vector3(0, 0, -0.02),
+        new THREE.Vector3(R_DISK + 3.2, 0, -0.02),
+      ];
+      this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(axPts), axisMat));
+
+      const arrowPts = [
+        new THREE.Vector3(R_DISK + 0.6, 1.5, -0.02),
+        new THREE.Vector3(R_DISK + 3.4, 0, -0.02),
+        new THREE.Vector3(R_DISK + 0.6, -1.5, -0.02),
+      ];
+      this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(arrowPts), axisMat.clone()));
+
+      // "r = p →" hint near outer bottom-right of polar axis
+      const rAxisLbl = this._makeTextSprite(`r = p (0..${maxCoord.toLocaleString()})`, {
+        color: "#67e8f9",
+        fontSize: 36,
+        worldHeight: 4.8,
+        bold: true,
+      });
+      rAxisLbl.position.set(R_DISK * 0.54, -10.8, 0.12);
+      this.basicsGroup.add(rAxisLbl);
+    }
+
+    // Subtle π/2, π, 3π/2 protractor ticks
+    {
+      const qTickVerts = [];
+      for (const a of [Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+        qTickVerts.push(
+          Math.cos(a) * (R_DISK - 1.4),
+          Math.sin(a) * (R_DISK - 1.4),
+          -0.04,
+          Math.cos(a) * (R_DISK + 1.4),
+          Math.sin(a) * (R_DISK + 1.4),
+          -0.04
+        );
+      }
+      const qGeom = new THREE.BufferGeometry();
+      qGeom.setAttribute("position", new THREE.Float32BufferAttribute(qTickVerts, 3));
+      this.basicsGroup.add(
+        new THREE.LineSegments(
+          qGeom,
+          new THREE.LineBasicMaterial({ color: 0x3b5984, transparent: true, opacity: 0.7 })
+        )
+      );
+    }
+
+    // Dashed radian spokes (1..6 rad) + rim ticks + angle labels (0..6 rad)
+    const RAD_LABELS = [
+      { rad: 0, text: "0 rad (0°)", color: "#7dd3fc", dy: 5.5, dx: 11.5 },
+      { rad: 1, text: "1 rad (57°)", color: "#e2e8f0", dy: 2.5, dx: 4.5 },
+      { rad: 2, text: "2 rad (115°)", color: "#e2e8f0", dy: 2.5, dx: -5.0 },
+      { rad: 3, text: "3 rad (172°)", color: "#e2e8f0", dy: 0.8, dx: -12.0 },
+      { rad: 4, text: "4 rad (229°)", color: "#e2e8f0", dy: -2.4, dx: -7.5 },
+      { rad: 5, text: "5 rad (286°)", color: "#e2e8f0", dy: -2.6, dx: 4.5 },
+      { rad: 6, text: "6 rad (344°)", color: "#e2e8f0", dy: -4.5, dx: 12.0 },
+    ];
+
+    for (const item of RAD_LABELS) {
+      const a = item.rad;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+
+      // Spoke line (skip 0 rad since bright +X polar axis is already drawn)
+      if (a > 0) {
+        const spokeGeom = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 0, -0.05),
+          new THREE.Vector3(ca * R_DISK, sa * R_DISK, -0.05),
+        ]);
+        const spokeMat = new THREE.LineDashedMaterial({
+          color: 0x324d78,
+          dashSize: 2.4,
+          gapSize: 2.4,
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+        });
+        const spoke = new THREE.Line(spokeGeom, spokeMat);
+        spoke.computeLineDistances();
+        this.basicsGroup.add(spoke);
+      }
+
+      // Outer rim tick mark
+      const tickGeom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(ca * (R_DISK - 1.8), sa * (R_DISK - 1.8), -0.02),
+        new THREE.Vector3(ca * (R_DISK + 2.2), sa * (R_DISK + 2.2), -0.02),
+      ]);
+      this.basicsGroup.add(
+        new THREE.Line(
+          tickGeom,
+          new THREE.LineBasicMaterial({
+            color: a === 0 ? 0x38bdf8 : 0x64748b,
+            transparent: true,
+            opacity: a === 0 ? 0.95 : 0.85,
+          })
+        )
+      );
+
+      // Angle label around perimeter
+      const lbl = this._makeTextSprite(item.text, {
+        color: item.color,
+        bg: a === 0 ? "rgba(8, 28, 52, 0.92)" : "rgba(7, 13, 28, 0.84)",
+        border: a === 0 ? "rgba(56, 189, 248, 0.72)" : "rgba(148, 163, 184, 0.42)",
+        fontSize: 40,
+        worldHeight: a === 0 ? 5.8 : 5.2,
+        bold: true,
+      });
+      lbl.position.set(ca * (R_DISK + 7.2) + item.dx, sa * (R_DISK + 7.2) + item.dy, 0.14);
+      this.basicsGroup.add(lbl);
+    }
+
+    // Origin "(0,0)" label only when it won't crowd the inner primes
+    if (!isIntro && count > 5 && count <= 25) {
+      const oLbl = this._makeTextSprite("(0, 0)", {
+        color: "#67e8f9",
+        fontSize: 34,
+        worldHeight: 4.2,
+        bold: true,
+      });
+      oLbl.position.set(-7.6, -5.0, 0.12);
+      this.basicsGroup.add(oLbl);
+    }
+
+    // --- INTRO PHASES: 1D Number Line Build & Circular Sweep-and-Drop of First 6 Primes ---
+    if (isIntro) {
+      const FIRST_SIX = [2, 3, 5, 7, 11, 13];
+      const COMPOSITE_OWNER = { 1: 0, 4: 2, 6: 3, 8: 4, 9: 4, 10: 4, 12: 5 };
+      const CRIMSON_X = [0.95, 0.28, 0.38];
+
+      // Emphasize the 1D horizontal +X Number Line with crisp integer ticks 1..13
+      const tickVerts = [];
+      for (let n = 1; n <= 13; n++) {
+        const x = toR(n);
+        tickVerts.push(x, -1.6, 0.02, x, 1.6, 0.02);
+      }
+      const tickGeom = new THREE.BufferGeometry();
+      tickGeom.setAttribute("position", new THREE.Float32BufferAttribute(tickVerts, 3));
+      this.basicsGroup.add(
+        new THREE.LineSegments(
+          tickGeom,
+          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 })
+        )
+      );
+
+      const positions = [];
+      const colors = [];
+      const sizes = [];
+      const kinds = [];
+      const pushPt = (x, y, z, col, sz, kind) => {
+        positions.push(x, y, z);
+        colors.push(col[0], col[1], col[2]);
+        sizes.push(sz);
+        kinds.push(kind);
+      };
+
+      // Origin marker
+      pushPt(0, 0, 0.1, [0.35, 0.82, 1.0], 8.5, 3.0);
+
+      if (intro.phase === "axis") {
+        const maxInt = Math.max(1, Math.min(13, Math.round(intro.maxInt ?? 13)));
+        const shownPrimes = [];
+
+        // Subtle "1D Number Line (θ = 0)" callout above the axis
+        const axisHeader = this._makeTextSprite("1D Number Line (θ = 0)", {
+          color: "#bae6fd",
+          bg: "rgba(7, 25, 48, 0.9)",
+          border: "rgba(56, 189, 248, 0.7)",
+          fontSize: 34,
+          worldHeight: 4.8,
+          bold: true,
+        });
+        axisHeader.position.set(R_DISK * 0.52, 14.5, 0.22);
+        this.basicsGroup.add(axisHeader);
+
+        for (let n = 1; n <= maxInt; n++) {
+          const x = toR(n);
+          const isPrime = n >= 2 && isComposite[n] === 0;
+          const isNewest = n === maxInt;
+
+          if (isPrime) {
+            shownPrimes.push([x, 0, 0.18]);
+            pushPt(x, 0, isNewest ? 0.2 : 0.16, [1.0, 0.82, 0.24], isNewest ? 24.0 : 18.0, isNewest ? 2.0 : 1.0);
+            const pLbl = this._makeTextSprite(String(n), {
+              color: "#fef08a",
+              bg: isNewest ? "rgba(42, 27, 4, 0.92)" : null,
+              border: isNewest ? "rgba(251, 191, 36, 0.85)" : null,
+              fontSize: 40,
+              worldHeight: isNewest ? 5.6 : 5.0,
+              bold: true,
+            });
+            pLbl.position.set(x, 6.2, 0.24);
+            this.basicsGroup.add(pLbl);
+          } else if (showComposites) {
+            pushPt(x, 0, 0.12, CRIMSON_X, isNewest ? 17.5 : 14.5, 0.0);
+            const cLbl = this._makeTextSprite(String(n), {
+              color: "#fb7185",
+              fontSize: 30,
+              worldHeight: 3.9,
+              bold: false,
+            });
+            cLbl.position.set(x, -5.4, 0.16);
+            this.basicsGroup.add(cLbl);
+          }
+        }
+
+        this.basicsPrimeCount = shownPrimes.length;
+        this.basicsPrimePositions = new Float32Array(shownPrimes.length * 3);
+        shownPrimes.forEach((pt, idx) => {
+          this.basicsPrimePositions[idx * 3] = pt[0];
+          this.basicsPrimePositions[idx * 3 + 1] = pt[1];
+          this.basicsPrimePositions[idx * 3 + 2] = pt[2];
+        });
+      } else {
+        // intro.phase === "sweep": sweep & drop first 6 primes (and their composites) from 1D axis onto polar spiral!
+        const droppedCount = Math.max(0, Math.min(6, intro.droppedCount ?? 0));
+        const activeIdx = intro.activeIdx ?? -1;
+        const sweepFrac = Math.max(0, Math.min(1, intro.sweepFrac ?? 0));
+
+        this.basicsPrimeCount = 6;
+        this.basicsPrimePositions = new Float32Array(6 * 3);
+
+        // Draw faint continuous spiral guide up to the latest dropped prime once at least 2 primes have dropped
+        if (showGuides && droppedCount >= 2) {
+          const uptoP = FIRST_SIX[droppedCount - 1];
+          const curvePts = [];
+          const steps = Math.ceil(uptoP * 26);
+          for (let s = 0; s <= steps; s++) {
+            const t = (s / steps) * uptoP;
+            const r = toR(t);
+            curvePts.push(new THREE.Vector3(r * Math.cos(t), r * Math.sin(t), 0.01));
+          }
+          this.basicsGroup.add(
+            new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints(curvePts),
+              new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.34, depthWrite: false })
+            )
+          );
+        }
+
+        // 1. Place Composites (1, 4, 6, 8, 9, 10, 12) as crisp crimson red X marks
+        if (showComposites) {
+          for (const [nStr, ownerIdx] of Object.entries(COMPOSITE_OWNER)) {
+            const n = Number(nStr);
+            const r = toR(n);
+            if (ownerIdx < droppedCount) {
+              // Dropped at polar position (r = n, θ = n rad)
+              const x = r * Math.cos(n);
+              const y = r * Math.sin(n);
+              pushPt(x, y, 0.1, CRIMSON_X, 14.5, 0.0);
+              const cLbl = this._makeTextSprite(String(n), {
+                color: "#fb7185",
+                fontSize: 30,
+                worldHeight: 3.8,
+                bold: false,
+              });
+              cLbl.position.set(Math.cos(n) * (r + 4.8), Math.sin(n) * (r + 4.8), 0.16);
+              this.basicsGroup.add(cLbl);
+            } else if (ownerIdx === activeIdx) {
+              // Sweeping smoothly along circle r = n from 0 -> n rad
+              const curA = sweepFrac * n;
+              const x = r * Math.cos(curA);
+              const y = r * Math.sin(curA);
+              pushPt(x, y, 0.12, CRIMSON_X, 15.0, 0.0);
+              if (showGuides && curA > 0.04) {
+                const arcPts = [];
+                const arcSegs = Math.max(16, Math.ceil(curA * 18));
+                for (let s = 0; s <= arcSegs; s++) {
+                  const a = (s / arcSegs) * curA;
+                  arcPts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0.03));
+                }
+                this.basicsGroup.add(
+                  new THREE.Line(
+                    new THREE.BufferGeometry().setFromPoints(arcPts),
+                    new THREE.LineBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.34, depthWrite: false })
+                  )
+                );
+              }
+            } else {
+              // Waiting on the 1D +X axis
+              pushPt(r, 0, 0.1, CRIMSON_X, 14.0, 0.0);
+              const cLbl = this._makeTextSprite(String(n), {
+                color: "#fb7185",
+                fontSize: 28,
+                worldHeight: 3.6,
+                bold: false,
+              });
+              cLbl.position.set(r, -5.2, 0.15);
+              this.basicsGroup.add(cLbl);
+            }
+          }
+        }
+
+        // 2. Place the First 6 Primes (dropped / actively sweeping / waiting on 1D axis)
+        for (let i = 0; i < 6; i++) {
+          const p = FIRST_SIX[i];
+          const r = toR(p);
+
+          if (i < droppedCount) {
+            // Dropped at (r = p, θ = p rad)
+            const x = r * Math.cos(p);
+            const y = r * Math.sin(p);
+            this.basicsPrimePositions[i * 3] = x;
+            this.basicsPrimePositions[i * 3 + 1] = y;
+            this.basicsPrimePositions[i * 3 + 2] = 0.16;
+
+            const isJustDropped = activeIdx === -1 && i === droppedCount - 1;
+            pushPt(x, y, isJustDropped ? 0.2 : 0.16, [1.0, 0.82, 0.24], isJustDropped ? 24.5 : 18.0, isJustDropped ? 2.0 : 1.0);
+
+            const outDist = r + (isJustDropped ? 9.5 : 6.8);
+            const pLbl = this._makeTextSprite(isJustDropped ? `p${i + 1} = ${p} (${p} rad)` : String(p), {
+              color: "#fef08a",
+              bg: isJustDropped ? "rgba(38, 25, 4, 0.94)" : null,
+              border: isJustDropped ? "rgba(251, 191, 36, 0.9)" : null,
+              fontSize: isJustDropped ? 38 : 40,
+              worldHeight: isJustDropped ? 5.6 : 5.4,
+              bold: true,
+            });
+            pLbl.position.set(Math.cos(p) * outDist, Math.sin(p) * outDist, 0.28);
+            this.basicsGroup.add(pLbl);
+          } else if (i === activeIdx) {
+            // Actively sweeping counterclockwise along circle r = p from 0 -> p rad!
+            const curA = sweepFrac * p;
+            const x = r * Math.cos(curA);
+            const y = r * Math.sin(curA);
+            this.basicsPrimePositions[i * 3] = x;
+            this.basicsPrimePositions[i * 3 + 1] = y;
+            this.basicsPrimePositions[i * 3 + 2] = 0.2;
+
+            // Lift-off ghost marker on the 1D +X axis
+            pushPt(r, 0, 0.08, [1.0, 0.85, 0.35], 15.0, 4.0);
+
+            // Glowing circular sweep trail along ring r = p from 0 to curA
+            if (curA > 0.02) {
+              const trailPts = [];
+              const trailSegs = Math.max(24, Math.ceil(curA * 28));
+              for (let s = 0; s <= trailSegs; s++) {
+                const a = (s / trailSegs) * curA;
+                trailPts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0.09));
+              }
+              this.basicsGroup.add(
+                new THREE.Line(
+                  new THREE.BufferGeometry().setFromPoints(trailPts),
+                  new THREE.LineBasicMaterial({ color: 0xff4d8d, transparent: true, opacity: 0.95, depthWrite: false })
+                )
+              );
+            }
+
+            // Rotating cyan radius vector from origin to the sweeping prime
+            this.basicsGroup.add(
+              new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints([
+                  new THREE.Vector3(0, 0, 0.1),
+                  new THREE.Vector3(x, y, 0.1),
+                ]),
+                new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95, depthWrite: false })
+              )
+            );
+
+            // Pulsing sweeping star + single clean non-overlapping live badge
+            pushPt(x, y, 0.22, [1.0, 0.9, 0.32], 26.0, 2.0);
+            const badgeText =
+              sweepFrac >= 0.98
+                ? `p${i + 1} = ${p} (${p} rad)`
+                : `p = ${p} · ${curA.toFixed(1)} rad`;
+            const outDist = r + 10.5;
+            const sLbl = this._makeTextSprite(badgeText, {
+              color: "#fef08a",
+              bg: "rgba(38, 25, 4, 0.94)",
+              border: "rgba(251, 191, 36, 0.92)",
+              fontSize: 38,
+              worldHeight: 5.6,
+              bold: true,
+            });
+            sLbl.position.set(Math.cos(curA) * outDist, Math.sin(curA) * outDist, 0.32);
+            this.basicsGroup.add(sLbl);
+          } else {
+            // Waiting patiently on the 1D +X axis
+            this.basicsPrimePositions[i * 3] = r;
+            this.basicsPrimePositions[i * 3 + 1] = 0;
+            this.basicsPrimePositions[i * 3 + 2] = 0.16;
+            pushPt(r, 0, 0.16, [1.0, 0.78, 0.22], 17.0, 1.0);
+            const wLbl = this._makeTextSprite(String(p), {
+              color: "#fde68a",
+              fontSize: 38,
+              worldHeight: 4.8,
+              bold: true,
+            });
+            wLbl.position.set(r, 6.0, 0.22);
+            this.basicsGroup.add(wLbl);
+          }
+        }
+      }
+
+      const ptGeom = new THREE.BufferGeometry();
+      ptGeom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      ptGeom.setAttribute("aColor", new THREE.Float32BufferAttribute(colors, 3));
+      ptGeom.setAttribute("aSize", new THREE.Float32BufferAttribute(sizes, 1));
+      ptGeom.setAttribute("aKind", new THREE.Float32BufferAttribute(kinds, 1));
+
+      this.basicsPointsMat = new THREE.ShaderMaterial({
+        vertexShader: BASICS_VERTEX_SHADER,
+        fragmentShader: BASICS_FRAGMENT_SHADER,
+        uniforms: {
+          uPixelRatio: { value: this.pixelRatio },
+          uTime: { value: performance.now() * 0.001 },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      });
+
+      const ptsMesh = new THREE.Points(ptGeom, this.basicsPointsMat);
+      ptsMesh.frustumCulled = false;
+      this.basicsGroup.add(ptsMesh);
+      this.basicsGroup.visible = true;
+      return;
+    }
+
+    // 3. Continuous Polar Spiral Curve (r = t, θ = t)
+    if (showGuides && maxCoord <= 480) {
+      const curvePts = [];
+      const steps = Math.min(2000, Math.max(120, Math.ceil(lastPrime * 26)));
+      for (let s = 0; s <= steps; s++) {
+        const t = (s / steps) * lastPrime;
+        const r = toR(t);
+        curvePts.push(new THREE.Vector3(r * Math.cos(t), r * Math.sin(t), 0.01));
+      }
+      const fadeOpacity =
+        maxCoord <= 50
+          ? 0.42
+          : Math.max(0.08, 0.42 * (1 - (maxCoord - 50) / 450));
+      const curveMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: fadeOpacity,
+        depthWrite: false,
+      });
+      this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curvePts), curveMat));
+    }
+
+    // 4. Active Prime (r = p, θ = p rad) Geometric Vector & Angle Arc Callout
+    const compactCallout = toR(lastPrime) < 34;
+    if (showGuides && count <= 60) {
+      const pR = toR(lastPrime);
+      const px = pR * Math.cos(lastPrime);
+      const py = pR * Math.sin(lastPrime);
+
+      // Glowing cyan radius vector from origin to latest prime
+      const vecGeom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0.08),
+        new THREE.Vector3(px, py, 0.08),
+      ]);
+      const vecMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+      });
+      this.basicsGroup.add(new THREE.Line(vecGeom, vecMat));
+
+      // Separate "r = p" pill only when there is ample radial room (avoids crowding on p = 2, 3, 5!)
+      if (!compactCallout) {
+        const ux = px / pR;
+        const uy = py / pR;
+        const nx = -uy;
+        const ny = ux;
+        const rLbl = this._makeTextSprite(`r = ${lastPrime}`, {
+          color: "#bae6fd",
+          bg: "rgba(7, 25, 48, 0.94)",
+          border: "rgba(56, 189, 248, 0.8)",
+          fontSize: 38,
+          worldHeight: 5.6,
+          bold: true,
+        });
+        rLbl.position.set(px * 0.56 + nx * 6.8, py * 0.56 + ny * 6.8, 0.25);
+        this.basicsGroup.add(rLbl);
+      }
+
+      // Vivid magenta angle sweep arc from 0 rad to θ = p rad
+      const arcPts = [];
+      const isMultiTurn = lastPrime <= 19;
+      const sweepEnd = isMultiTurn ? lastPrime : lastPrime % TWO_PI;
+      const arcSegs = Math.max(24, Math.ceil(sweepEnd * 22));
+      const rStart = Math.min(7.0, pR * 0.34);
+      const rEnd = isMultiTurn
+        ? Math.min(18, Math.max(rStart + 2.5, pR * 0.42))
+        : Math.min(16, Math.max(8, pR * 0.32));
+
+      for (let s = 0; s <= arcSegs; s++) {
+        const frac = s / arcSegs;
+        const a = frac * sweepEnd;
+        const rad = isMultiTurn ? rStart + (rEnd - rStart) * frac : rEnd;
+        arcPts.push(new THREE.Vector3(Math.cos(a) * rad, Math.sin(a) * rad, 0.11));
+      }
+      const arcMat = new THREE.LineBasicMaterial({
+        color: 0xff4d8d,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+      this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(arcPts), arcMat));
+
+      // Small arrowhead at end of angle arc
+      if (arcPts.length >= 2) {
+        const tip = arcPts[arcPts.length - 1];
+        const prev = arcPts[arcPts.length - 2];
+        const tx = tip.x - prev.x;
+        const ty = tip.y - prev.y;
+        const tLen = Math.hypot(tx, ty) || 1;
+        const ux = tx / tLen;
+        const uy = ty / tLen;
+        const ah = 2.0;
+        const aw = 1.0;
+        const headPts = [
+          new THREE.Vector3(tip.x - ux * ah + uy * aw, tip.y - uy * ah - ux * aw, 0.12),
+          tip.clone(),
+          new THREE.Vector3(tip.x - ux * ah - uy * aw, tip.y - uy * ah + ux * aw, 0.12),
+        ];
+        this.basicsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(headPts), arcMat.clone()));
+      }
+
+      // Separate "θ = p rad" pill only when there is ample radial room (avoids overlapping p2=3 & r=3!)
+      if (!compactCallout) {
+        const lblAngle = isMultiTurn ? lastPrime + 0.45 : sweepEnd * 0.5;
+        const lblRad = rEnd + 8.5;
+        const thetaLbl = this._makeTextSprite(`θ = ${lastPrime} rad`, {
+          color: "#fda4af",
+          bg: "rgba(42, 10, 26, 0.94)",
+          border: "rgba(255, 77, 141, 0.8)",
+          fontSize: 38,
+          worldHeight: 5.6,
+          bold: true,
+        });
+        thetaLbl.position.set(Math.cos(lblAngle) * lblRad, Math.sin(lblAngle) * lblRad, 0.26);
+        this.basicsGroup.add(thetaLbl);
+      }
+    }
+
+    // 5. Points Layer: Origin + Composites (Crimson Red X Marks) + Primes
+    const positions = [];
+    const colors = [];
+    const sizes = [];
+    const kinds = [];
+
+    const pushPt = (x, y, z, col, sz, kind) => {
+      positions.push(x, y, z);
+      colors.push(col[0], col[1], col[2]);
+      sizes.push(sz);
+      kinds.push(kind);
+    };
+
+    // Origin marker
+    pushPt(0, 0, 0.1, [0.35, 0.82, 1.0], 7.5, 3.0);
+
+    // Composites (1..lastPrime) rendered as crisp crimson red X marks
+    if (showComposites) {
+      const compSize =
+        count <= 10 ? 14.5 : count <= 25 ? 10.5 : count <= 80 ? 7.2 : count <= 300 ? 4.8 : 3.2;
+      for (let n = 1; n <= lastPrime; n++) {
+        if (n >= 2 && isComposite[n] === 0) continue; // Prime — plotted separately
+        const r = toR(n);
+        const x = r * Math.cos(n);
+        const y = r * Math.sin(n);
+        pushPt(x, y, 0.04, [0.95, 0.28, 0.38], compSize, 0.0);
+
+        if (count <= 10) {
+          const outR = r + 4.8;
+          const cLbl = this._makeTextSprite(String(n), {
+            color: "#fb7185",
+            fontSize: 30,
+            worldHeight: 3.9,
+            bold: false,
+          });
+          cLbl.position.set(Math.cos(n) * outR, Math.sin(n) * outR, 0.15);
+          this.basicsGroup.add(cLbl);
+        }
+      }
+    }
+
+    // Precompute crisp mod-44 palette for smooth 20-arm emergence once count > 35
+    const coprime44 = [];
+    for (let r = 1; r < 44; r++) {
+      if (r % 2 !== 0 && r % 11 !== 0) coprime44.push(r);
+    }
+    const rank44 = new Int32Array(44).fill(-1);
+    coprime44.forEach((r, idx) => (rank44[r] = idx));
+    const hsl2rgb = (h, s, l) => {
+      h = ((h % 1) + 1) % 1;
+      const c = (1 - Math.abs(2 * l - 1)) * s;
+      const x = c * (1 - Math.abs(((h * 6) % 2) - 1));
+      const m = l - c / 2;
+      const sec = (h * 6) | 0;
+      const rgb =
+        sec === 0 ? [c, x, 0] :
+        sec === 1 ? [x, c, 0] :
+        sec === 2 ? [0, c, x] :
+        sec === 3 ? [0, x, c] :
+        sec === 4 ? [x, 0, c] : [c, 0, x];
+      return [rgb[0] + m, rgb[1] + m, rgb[2] + m];
+    };
+
+    // Primes (p_1 .. p_count)
+    this.basicsPrimePositions = new Float32Array(count * 3);
+    this.basicsPrimeCount = count;
+
+    const basePrimeSize =
+      count <= 10 ? 17.5 : count <= 25 ? 13.0 : count <= 60 ? 9.5 : count <= 250 ? 6.4 : 4.5;
+
+    for (let i = 0; i < count; i++) {
+      const p = primes[i];
+      const r = toR(p);
+      const x = r * Math.cos(p);
+      const y = r * Math.sin(p);
+      this.basicsPrimePositions[i * 3] = x;
+      this.basicsPrimePositions[i * 3 + 1] = y;
+      this.basicsPrimePositions[i * 3 + 2] = 0.14;
+
+      const isLatest = i === count - 1 && count <= 120;
+      let col;
+      if (isLatest) {
+        col = [1.0, 0.88, 0.28];
+      } else if (count <= 35) {
+        col = [1.0, 0.78, 0.22];
+      } else {
+        const rk = rank44[p % 44];
+        col = rk >= 0 ? hsl2rgb(0.54 + (rk / 20) * 0.92, 0.88, 0.62) : [1.0, 0.92, 0.55];
+      }
+
+      pushPt(x, y, isLatest ? 0.18 : 0.14, col, isLatest ? basePrimeSize * 1.48 : basePrimeSize, isLatest ? 2.0 : 1.0);
+
+      // Crisp number badges on the first handful of primes (single combined pill when compact so zero overlap!)
+      if (count <= 25 || isLatest) {
+        if (isLatest && count <= 35) {
+          const outDist = r + (compactCallout ? 13.0 : count <= 10 ? 9.0 : 7.4);
+          const badgeText = compactCallout ? `p${count} = ${p} (r=${p}, θ=${p} rad)` : `p${count} = ${p}`;
+          const pLbl = this._makeTextSprite(badgeText, {
+            color: "#fef08a",
+            bg: "rgba(38, 25, 4, 0.94)",
+            border: "rgba(251, 191, 36, 0.92)",
+            fontSize: compactCallout ? 36 : 42,
+            worldHeight: compactCallout ? 5.6 : 6.2,
+            bold: true,
+          });
+          pLbl.position.set(Math.cos(p) * outDist, Math.sin(p) * outDist, 0.3);
+          this.basicsGroup.add(pLbl);
+        } else if (count <= 25) {
+          const outDist = r + (count <= 10 ? 6.8 : 5.4);
+          const pLbl = this._makeTextSprite(String(p), {
+            color: "#fde68a",
+            fontSize: count <= 10 ? 42 : 34,
+            worldHeight: count <= 10 ? 5.8 : 4.5,
+            bold: true,
+          });
+          pLbl.position.set(Math.cos(p) * outDist, Math.sin(p) * outDist, 0.22);
+          this.basicsGroup.add(pLbl);
+        }
+      }
+    }
+
+    const ptGeom = new THREE.BufferGeometry();
+    ptGeom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    ptGeom.setAttribute("aColor", new THREE.Float32BufferAttribute(colors, 3));
+    ptGeom.setAttribute("aSize", new THREE.Float32BufferAttribute(sizes, 1));
+    ptGeom.setAttribute("aKind", new THREE.Float32BufferAttribute(kinds, 1));
+
+    this.basicsPointsMat = new THREE.ShaderMaterial({
+      vertexShader: BASICS_VERTEX_SHADER,
+      fragmentShader: BASICS_FRAGMENT_SHADER,
+      uniforms: {
+        uPixelRatio: { value: this.pixelRatio },
+        uTime: { value: performance.now() * 0.001 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+
+    const ptsMesh = new THREE.Points(ptGeom, this.basicsPointsMat);
+    ptsMesh.frustumCulled = false;
+    this.basicsGroup.add(ptsMesh);
+    this.basicsGroup.visible = true;
+  }
+
+  _initRadiansOverlay() {
+    this.radiansGroup = new THREE.Group();
+    this.radiansGroup.visible = false;
+    this.radiansActive = false;
+    this.radiansPointsMat = null;
+    this.scene.add(this.radiansGroup);
+  }
+
+  // Interactive "What Is a Radian?" Unit Circle Visualizer (arc length = θ · r)
+  setRadiansMode({ active = false, theta = 1.0 } = {}) {
+    if (!active) {
+      if (this.radiansActive) {
+        this.radiansActive = false;
+        this.radiansGroup.visible = false;
+        this.radiansPointsMat = null;
+        if (!this.basicsActive && (!this.deepScalePoints || !this.deepScalePoints.visible)) {
+          this.points.visible = true;
+        }
+        if (!this.basicsActive) {
+          this.guideGroup.visible = this._savedGuidesVisible;
+        }
+      }
+      return;
+    }
+
+    if (!this.radiansActive && !this.basicsActive) {
+      this._savedGuidesVisible = this.guideGroup.visible;
+    }
+    this.radiansActive = true;
+    this.points.visible = false;
+    this.guideGroup.visible = false;
+
+    while (this.radiansGroup.children.length > 0) {
+      const child = this.radiansGroup.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+    }
+    this.radiansPointsMat = null;
+
+    const TWO_PI = Math.PI * 2;
+    const t = Math.max(0.01, Math.min(TWO_PI, theta));
+    const R = 74;
+
+    // Helper: create a crisp 2D annular arc ribbon mesh
+    const addArcRibbon = (a0, a1, rIn, rOut, colorHex, opacity, z = 0.08) => {
+      const span = Math.max(0, a1 - a0);
+      if (span < 0.002) return;
+      const segs = Math.max(8, Math.ceil(span * 40));
+      const verts = [];
+      const indices = [];
+      for (let s = 0; s <= segs; s++) {
+        const a = a0 + (s / segs) * span;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        verts.push(ca * rIn, sa * rIn, z);
+        verts.push(ca * rOut, sa * rOut, z);
+        if (s < segs) {
+          const b = s * 2;
+          indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+      geom.setIndex(indices);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.radiansGroup.add(new THREE.Mesh(geom, mat));
+    };
+
+    // Helper: create a crisp thick 2D bar between two points
+    const addBar = (x0, y0, x1, y1, halfW, colorHex, opacity, z = 0.09) => {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (-dy / len) * halfW;
+      const ny = (dx / len) * halfW;
+      const verts = [
+        x0 + nx, y0 + ny, z,
+        x0 - nx, y0 - ny, z,
+        x1 + nx, y1 + ny, z,
+        x1 - nx, y1 - ny, z,
+      ];
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+      geom.setIndex([0, 1, 2, 1, 3, 2]);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.radiansGroup.add(new THREE.Mesh(geom, mat));
+    };
+
+    // 1. Subtle Background Circle Grid (R/2 inner ring + main unit circle rim + crosshairs)
+    const segs = 144;
+    for (const [rad, col, op] of [
+      [R * 0.5, 0x1c3152, 0.42],
+      [R, 0x456b9c, 0.88],
+    ]) {
+      const pts = [];
+      for (let s = 0; s <= segs; s++) {
+        const a = (s / segs) * TWO_PI;
+        pts.push(new THREE.Vector3(Math.cos(a) * rad, Math.sin(a) * rad, -0.05));
+      }
+      this.radiansGroup.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false })
+        )
+      );
+    }
+
+    // Crosshair axes
+    {
+      const crossVerts = [
+        -R - 5, 0, -0.06, R + 5, 0, -0.06,
+        0, -R - 5, -0.06, 0, R + 5, -0.06,
+      ];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(crossVerts, 3));
+      this.radiansGroup.add(
+        new THREE.LineSegments(
+          g,
+          new THREE.LineBasicMaterial({ color: 0x22385c, transparent: true, opacity: 0.65, depthWrite: false })
+        )
+      );
+    }
+
+    // 2. Shaded Pie Wedge from 0 to θ
+    {
+      const wSegs = Math.max(12, Math.ceil(t * 28));
+      const verts = [0, 0, -0.02];
+      const indices = [];
+      for (let s = 0; s <= wSegs; s++) {
+        const a = (s / wSegs) * t;
+        verts.push(Math.cos(a) * R, Math.sin(a) * R, -0.02);
+        if (s < wSegs) {
+          indices.push(0, s + 1, s + 2);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+      g.setIndex(indices);
+      this.radiansGroup.add(
+        new THREE.Mesh(
+          g,
+          new THREE.MeshBasicMaterial({
+            color: 0xfbbf24,
+            transparent: true,
+            opacity: 0.13,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        )
+      );
+    }
+
+    // 3. Dashed 1..6 rad reference spokes + perimeter tick marks + labels
+    const RIM_MARKS = [
+      { rad: 0, text: "0 rad (0°)", color: "#7dd3fc", dx: 12.0, dy: 5.5, highlight: true },
+      { rad: 1, text: "1 rad (57.3°)", color: "#fde68a", dx: 6.0, dy: 2.5 },
+      { rad: 2, text: "2 rad (114.6°)", color: "#cbd5e1", dx: -6.5, dy: 2.5 },
+      { rad: Math.PI, text: "π ≈ 3.14 (180°)", color: "#f9a8d4", dx: -14.5, dy: 0.0, isPi: true },
+      { rad: 4, text: "4 rad (229°)", color: "#cbd5e1", dx: -8.0, dy: -2.4 },
+      { rad: 5, text: "5 rad (286°)", color: "#cbd5e1", dx: 5.0, dy: -2.6 },
+      { rad: 6, text: "6 rad (343.8°)", color: "#fda4af", dx: 13.5, dy: -4.8 },
+    ];
+
+    // Also tick mark at 3 rad (without colliding with π label)
+    for (let rIdx = 1; rIdx <= 6; rIdx++) {
+      const ca = Math.cos(rIdx);
+      const sa = Math.sin(rIdx);
+      const spokeGeom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, -0.04),
+        new THREE.Vector3(ca * R, sa * R, -0.04),
+      ]);
+      const spokeMat = new THREE.LineDashedMaterial({
+        color: rIdx === 1 ? 0x5273a8 : 0x2c456e,
+        dashSize: 2.4,
+        gapSize: 2.4,
+        transparent: true,
+        opacity: rIdx <= t + 0.02 ? 0.62 : 0.32,
+        depthWrite: false,
+      });
+      const spoke = new THREE.Line(spokeGeom, spokeMat);
+      spoke.computeLineDistances();
+      this.radiansGroup.add(spoke);
+
+      const tickGeom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(ca * (R - 2.6), sa * (R - 2.6), 0.14),
+        new THREE.Vector3(ca * (R + 2.8), sa * (R + 2.8), 0.14),
+      ]);
+      this.radiansGroup.add(
+        new THREE.Line(
+          tickGeom,
+          new THREE.LineBasicMaterial({
+            color: rIdx <= t + 0.01 ? 0xfef08a : 0x64748b,
+            transparent: true,
+            opacity: 0.9,
+          })
+        )
+      );
+    }
+
+    for (const item of RIM_MARKS) {
+      const a = item.rad;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const reached = a === 0 || t >= a - 0.03;
+
+      if (item.isPi) {
+        const piTick = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(ca * (R - 3.2), sa * (R - 3.2), 0.15),
+          new THREE.Vector3(ca * (R + 3.2), sa * (R + 3.2), 0.15),
+        ]);
+        this.radiansGroup.add(
+          new THREE.Line(
+            piTick,
+            new THREE.LineBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.95 })
+          )
+        );
+      }
+
+      const lbl = this._makeTextSprite(item.text, {
+        color: reached ? item.color : "#64748b",
+        bg: item.highlight
+          ? "rgba(8, 28, 52, 0.92)"
+          : reached
+            ? "rgba(10, 18, 36, 0.88)"
+            : "rgba(7, 13, 28, 0.65)",
+        border: item.highlight
+          ? "rgba(56, 189, 248, 0.72)"
+          : item.isPi && reached
+            ? "rgba(244, 114, 182, 0.65)"
+            : reached
+              ? "rgba(148, 163, 184, 0.45)"
+              : "rgba(71, 85, 105, 0.25)",
+        fontSize: 38,
+        worldHeight: item.highlight || item.isPi ? 5.6 : 5.0,
+        bold: true,
+      });
+      lbl.position.set(ca * (R + 7.5) + item.dx, sa * (R + 7.5) + item.dy, 0.18);
+      this.radiansGroup.add(lbl);
+    }
+
+    // 4. Wrapped Arc Along Circumference: Color-coded 1-radian radius lengths!
+    const SEG_COLORS = [
+      0xfbbf24, // 0 -> 1 rad: solar gold
+      0x38bdf8, // 1 -> 2 rad: electric cyan
+      0x34d399, // 2 -> 3 rad: emerald
+      0xa78bfa, // 3 -> 4 rad: violet
+      0xfb923c, // 4 -> 5 rad: warm orange
+      0x22d3ee, // 5 -> 6 rad: bright teal
+      0xff4d8d, // 6 -> 2π (0.283 rad remainder!): vivid coral-magenta
+    ];
+
+    const fullRads = Math.floor(t);
+    for (let k = 0; k < fullRads && k < 6; k++) {
+      // Tiny 0.014 rad seam gap between consecutive 1r chunks so each radius length is visibly countable!
+      const a0 = k + (k > 0 ? 0.012 : 0);
+      const a1 = k + 1 - 0.012;
+      addArcRibbon(a0, a1, R - 1.5, R + 1.5, SEG_COLORS[k], 0.95, 0.09);
+
+      // Show "1r", "2r", ... badge along each completed 1-radian arc when θ > 1.35
+      if (t > 1.35) {
+        const midA = k + 0.5;
+        const segLbl = this._makeTextSprite(`${k + 1}r`, {
+          color: "#fefce8",
+          bg: "rgba(9, 15, 30, 0.86)",
+          border: "rgba(254, 240, 138, 0.45)",
+          fontSize: 32,
+          worldHeight: 4.3,
+          bold: true,
+        });
+        segLbl.position.set(Math.cos(midA) * (R - 7.5), Math.sin(midA) * (R - 7.5), 0.22);
+        this.radiansGroup.add(segLbl);
+      }
+    }
+
+    // Fractional remainder arc (e.g., 0..t if t < 1, or 3..π = +0.14r, or 6..2π = +0.283r)
+    const fracStart = Math.min(fullRads, 6);
+    if (t - fracStart > 0.008) {
+      const col = fracStart === 6 ? 0xff4d8d : SEG_COLORS[Math.min(fracStart, 6)];
+      addArcRibbon(
+        fracStart + (fracStart > 0 ? 0.012 : 0),
+        t,
+        R - 1.5,
+        R + 1.5,
+        col,
+        0.96,
+        0.1
+      );
+    }
+
+    // When θ is right around 1 rad (0.85..1.35), highlight "arc length = r" cleanly on the arc!
+    if (t >= 0.75 && t <= 1.35) {
+      const midA = t * 0.5;
+      const arcLbl = this._makeTextSprite(
+        Math.abs(t - 1.0) < 0.03 ? "arc length = r" : `arc = ${t.toFixed(2)}·r`,
+        {
+          color: "#fef08a",
+          bg: "rgba(42, 27, 4, 0.94)",
+          border: "rgba(251, 191, 36, 0.88)",
+          fontSize: 40,
+          worldHeight: 5.8,
+          bold: true,
+        }
+      );
+      arcLbl.position.set(Math.cos(midA) * (R + 13.5), Math.sin(midA) * (R + 13.5), 0.26);
+      this.radiansGroup.add(arcLbl);
+    }
+
+    // Highlight the leftover 0.283 rad gap between 6 rad and 2π when θ ≈ 6 rad!
+    const showGapCallout = t >= 5.85 && t < TWO_PI - 0.05;
+    if (showGapCallout) {
+      addArcRibbon(Math.max(t, 6.0), TWO_PI, R - 1.4, R + 1.4, 0xff4d8d, 0.55, 0.08);
+      const gapA = 6.14;
+      const gapLbl = this._makeTextSprite("0.283 rad gap!", {
+        color: "#fda4af",
+        bg: "rgba(48, 10, 28, 0.94)",
+        border: "rgba(255, 77, 141, 0.85)",
+        fontSize: 34,
+        worldHeight: 4.8,
+        bold: true,
+      });
+      gapLbl.position.set(Math.cos(gapA) * (R * 0.62), Math.sin(gapA) * (R * 0.62) - 2.0, 0.28);
+      this.radiansGroup.add(gapLbl);
+    }
+
+    // 5. Base Radius Bar (0 rad, +X axis) & Rotating Terminal Radius Bar (θ)
+    addBar(0, 0, R, 0, 1.15, 0x38bdf8, 0.95, 0.11);
+    const tipX = Math.cos(t) * R;
+    const tipY = Math.sin(t) * R;
+    addBar(0, 0, tipX, tipY, 1.15, 0xfde047, 0.95, 0.12);
+
+    // "radius = r" pill along the +X radius bar (above axis when 6-rad gap badge is below)
+    {
+      const rLbl = this._makeTextSprite("radius = r", {
+        color: "#bae6fd",
+        bg: "rgba(7, 25, 48, 0.94)",
+        border: "rgba(56, 189, 248, 0.8)",
+        fontSize: 38,
+        worldHeight: 5.4,
+        bold: true,
+      });
+      rLbl.position.set(R * 0.54, showGapCallout ? 7.2 : -7.2, 0.24);
+      this.radiansGroup.add(rLbl);
+    }
+
+    // 6. Inner Angle Sweep Arc at r = 22 + Angle Badge inside the wedge
+    {
+      const innerR = 22;
+      addArcRibbon(0, t, innerR - 0.75, innerR + 0.75, 0xff4d8d, 0.95, 0.13);
+
+      const deg = ((t * 180) / Math.PI).toFixed(1);
+      const angleText =
+        Math.abs(t - Math.PI) < 0.015
+          ? "θ = π rad (180°)"
+          : Math.abs(t - TWO_PI) < 0.02
+            ? "θ = 2π rad (360°)"
+            : `θ = ${t.toFixed(2)} rad (${deg}°)`;
+      const badgeA = t > 4.2 ? 2.25 : Math.max(0.42, t * 0.5);
+      const badgeR = t < 0.6 ? 38 : 34;
+      const aLbl = this._makeTextSprite(angleText, {
+        color: "#fda4af",
+        bg: "rgba(42, 10, 26, 0.94)",
+        border: "rgba(255, 77, 141, 0.82)",
+        fontSize: 38,
+        worldHeight: 5.5,
+        bold: true,
+      });
+      aLbl.position.set(Math.cos(badgeA) * badgeR, Math.sin(badgeA) * badgeR, 0.27);
+      this.radiansGroup.add(aLbl);
+    }
+
+    // 7. Crisp Glowing Control Points: Origin, Start Point (R, 0), and Active Tip (R cos θ, R sin θ)
+    {
+      const ptGeom = new THREE.BufferGeometry();
+      ptGeom.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute([0, 0, 0.2, R, 0, 0.2, tipX, tipY, 0.22], 3)
+      );
+      ptGeom.setAttribute(
+        "aColor",
+        new THREE.Float32BufferAttribute([0.35, 0.85, 1.0, 0.25, 0.85, 1.0, 1.0, 0.88, 0.28], 3)
+      );
+      ptGeom.setAttribute("aSize", new THREE.Float32BufferAttribute([10.5, 12.0, 24.0], 1));
+      ptGeom.setAttribute("aKind", new THREE.Float32BufferAttribute([3.0, 1.0, 2.0], 1));
+
+      this.radiansPointsMat = new THREE.ShaderMaterial({
+        vertexShader: BASICS_VERTEX_SHADER,
+        fragmentShader: BASICS_FRAGMENT_SHADER,
+        uniforms: {
+          uPixelRatio: { value: this.pixelRatio },
+          uTime: { value: performance.now() * 0.001 },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      });
+
+      const pts = new THREE.Points(ptGeom, this.radiansPointsMat);
+      pts.frustumCulled = false;
+      this.radiansGroup.add(pts);
+    }
+
+    this.radiansGroup.visible = true;
+  }
+
   // Dark Void X-Ray Composite Ghost Layer (reveals ÷2, ÷5, ÷71 or ÷11 composites filling the dark voids)
   setVoidGhostOverlay({ visible = false, mode = "710", mask = [0, 0, 0] } = {}) {
     if (!this.voidGhostMeshes) this.voidGhostMeshes = {};
@@ -867,7 +2186,8 @@ export class PrimeScene {
   }
 
   setGuidesVisible(visible) {
-    this.guideGroup.visible = visible;
+    this._savedGuidesVisible = visible;
+    this.guideGroup.visible = this.basicsActive || this.radiansActive ? false : visible;
   }
 
   setAutoRotate(enabled) {
@@ -940,6 +2260,34 @@ export class PrimeScene {
     const dx = ray.direction.x;
     const dy = ray.direction.y;
     const dz = ray.direction.z;
+
+    if (this.radiansActive) {
+      return -1;
+    }
+
+    if (this.basicsActive && this.basicsPrimePositions && this.basicsPrimeCount > 0) {
+      const bPos = this.basicsPrimePositions;
+      const maxAngleSq = 0.00055;
+      let bestIdx = -1;
+      let bestScore = maxAngleSq;
+      for (let i = 0; i < this.basicsPrimeCount; i++) {
+        const i3 = i * 3;
+        const vx = bPos[i3] - ox;
+        const vy = bPos[i3 + 1] - oy;
+        const vz = bPos[i3 + 2] - oz;
+        const t = vx * dx + vy * dy + vz * dz;
+        if (t <= 0.1) continue;
+        const cx = vx - dx * t;
+        const cy = vy - dy * t;
+        const cz = vz - dz * t;
+        const score = (cx * cx + cy * cy + cz * cz) / (t * t);
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    }
 
     const m = this.morphProgress;
     const posFrom = this.posFrom;
@@ -1064,6 +2412,12 @@ export class PrimeScene {
       this.material.uniforms.uTime.value = now * 0.001;
       if (this.forecastPointsMat) {
         this.forecastPointsMat.uniforms.uTime.value = now * 0.001;
+      }
+      if (this.basicsPointsMat) {
+        this.basicsPointsMat.uniforms.uTime.value = now * 0.001;
+      }
+      if (this.radiansPointsMat) {
+        this.radiansPointsMat.uniforms.uTime.value = now * 0.001;
       }
 
       // Update GPU geometry morph
